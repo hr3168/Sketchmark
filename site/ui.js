@@ -97,7 +97,7 @@ export function codebook(book,allowEdit=false){
 function editor(book){
   const codes=structuredClone(book.codes)
   modal(t('修订手册','Revise book')+' · v'+(book.version+1),`<div class="scroll">
-    <div class="tip">${t('只用于之后上传的视频。已上传视频保留原版本，避免两人依据不同的手册。请在一批视频完成后再更新。','Applies to future uploads only. Existing videos keep their original version. Revise between batches.')}</div>
+    <div class="tip">${t('新版用于新上传的视频和还没有标注的计划片段。已开始的片段保留原版本。','Applies to future uploads and untouched planned clips. Clips already started keep their version.')}</div>
     <div id="fields"></div><button id="addCode">${icon('plus')}${t('添加行为','Add behaviour')}</button>
     </div><footer><span id="error"></span><button class="primary" id="saveBook">${t('发布新版本','Publish version')}</button></footer>`,true)
   const add=c=>{
@@ -117,6 +117,7 @@ function editor(book){
     try{
       user.book=await api('book',{version:book.version,codes})
       $('#book small').textContent='v'+user.book.version
+      document.dispatchEvent(new Event('bookUpdated'))
       dialog.close()
       toast(t('新版本已保存','New version saved'))
     }catch(e){error(e.message)}

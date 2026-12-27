@@ -1,4 +1,5 @@
 import {$,$$,main,user,t,zh,api,icon,btn,h,fmt,parseTime,modal,dialog,error,codebook,shortcuts,toast} from './ui.js'
+import {groupView,folderButton,folderImport,selectSet} from './sets.js'
 import {studio,kinds,outcomes} from './studio.js'
 
 if(location.hash)history.replaceState(null,'',location.pathname)
@@ -46,7 +47,7 @@ async function start(){
   try{
     const home=await api('home')
     sessionStorage.coderId=home.role
-    user.role=home.role;user.book=home.book;library=home.videos;reviews=home.reviews
+    user.role=home.role;user.book=home.book;user.plan=home.plan;user.tolerance=home.tolerance;library=home.videos;reviews=home.reviews
     await show(new URLSearchParams(location.search).get('video'))
   }catch(e){signin(e.message)}
 }
@@ -72,52 +73,69 @@ function action(v){
 }
 function drawLibrary(){
   header(user.book)
-  const items=reviewTab?reviews:library
+  const view=groupView(reviewTab?reviews:library,reviewTab)
+  const items=view.items
   const ready=items.filter(v=>v.review||v.complete===v.n).length
   main.className='library'
   main.innerHTML=`<div class="headline">
     <h1>${t('视频库','Video library')}</h1>
-    <div class="row">
+    <div class="row libraryActions">
     <button id="import">${icon('layers')}${t('导入复核','Import for review')}</button>
-    <button class="primary big" id="upload">${icon('plus')}${t('添加视频','Add video')}</button></div></div>
+    <button id="upload">${icon('plus')}${t('添加视频','Add video')}</button>${folderButton()}</div></div>
     <div class="row tools sections">
       <div class="row tabs"><button class="ghost ${reviewTab?'':'here'}" id="localTab">${t('我的标注','My coding')} · ${library.length}</button>
       <button class="ghost ${reviewTab?'here':''}" id="reviewTab">${t('复核','Reviews')} · ${reviews.length}</button></div>
       ${items.length?`<div class="row"><button class="ghost blue" id="discover">${icon('branch')}${t('发现汇总','Discoveries')}</button>
-      <button id="allExport" ${ready?'':'disabled'} title="${t('只导出已完成的视频','Export completed videos only')}">${icon('download')}${reviewTab?t('导出复核','Export reviews'):t('导出我的标注','Export my coding')} (${ready})</button></div>`:''}
+      <button id="allExport" ${ready?'':'disabled'} title="${t('只导出已完成的视频','Export completed videos only')}">${icon('download')}${view.name?(reviewTab?t('导出本组复核','Export set reviews'):t('导出本组标注','Export set')):reviewTab?t('导出复核','Export reviews'):t('导出我的标注','Export my coding')} (${ready})</button></div>`:''}
     </div>
+    ${view.markup}
     ${items.length?`<div class="row listbar">
       <input id="search" type="search" placeholder="${t('搜索视频或来源','Search title or source')}">
       <select id="filter"><option value="all">${t('全部状态','All statuses')}</option><option value="todo">${t('未完成','Unfinished')}</option><option value="done">${t('已完成','Completed')}</option></select></div>
       <div id="items"></div>`:
       reviewTab?`<button class="drop" id="emptyImport">${icon('layers',30)}${t('选择一份或两份标注 ZIP','Select one or two coding ZIPs')}</button>`:
       `<button id="drop" class="drop"><span class="cloud">${icon('cloud',34)}</span>
-     <strong>${t('拖入第一个视频','Drop your first video here')}</strong>
-     <span>${t('或点击选择本地文件','or click to select a local file')}</span>
-     <small>MP4 · MOV · WebM &nbsp; / &nbsp; 16 GB</small></button>`}
+     <strong>${t('选择下载好的视频文件夹','Select your video folder')}</strong>
+     <span>${t('按文件名中的编号匹配，自动定位标注片段','Match numbered files and open each assigned clip automatically')}</span>
+     <small>MP4 · MOV · WebM &nbsp; / &nbsp; 15s</small></button>`}
+    <input hidden type="file" id="directory" webkitdirectory multiple>
+    <input hidden type="file" id="multi" multiple accept=".mp4,.mov,.m4v,.webm">
     <input hidden type="file" accept=".mp4,.m4v,.mov,.webm,video/mp4,video/webm,video/quicktime" id="file">
     <input hidden type="file" accept=".zip,application/zip" multiple id="packages">`
+  view.bind(drawLibrary)
+  const folder=$('#directory'), multi=$('#multi')
+  const match=files=>folderImport(files,library,async added=>{
+    reviewTab=false
+    selectSet(false,view.name==='Remain'||added.includes(view.name)?view.name:added.includes('Subset A')?'Subset A':'Subset B')
+    await go('')
+    toast(t(`已添加 ${added.length} 个视频，共 ${added.length*3} 个片段`,`Added ${added.length} videos, ${added.length*3} clips`))
+  })
+  $('#folder').onclick=()=>('webkitdirectory' in folder?folder:multi).click()
+  folder.onchange=multi.onchange=e=>{
+    const files=Array.from(e.target.files);e.target.value=''
+    if(files.length)match(files)
+  }
   function list(){
     const term=$('#search').value.trim().toLowerCase(),flt=$('#filter').value
     const vs=items.filter(v=>(v.title+' '+v.source).toLowerCase().includes(term)&&
       (flt==='all'||flt===(v.complete===v.n?'done':'todo')))
     $('#items').innerHTML=vs.map(v=>`<button class="vrow" data-video="${v.id}">
       ${v.review&&!v.media?`<small>${t('未关联视频','No media')}</small>`:`<video muted preload="metadata" playsinline src="/media/${v.media||v.id}#t=${v.start/1000+0.05}"></video>`}
-      <div class="vname"><strong>${h(v.title)}</strong><small>${v.review?h(v.coders.join(' / '))+' · ':''}${fmt(v.start)} – ${fmt(v.end,true)} · ${v.step/1000}s · v${v.version}</small></div>
+      <div class="vname"><strong>${h(v.title)}</strong><small>${v.plan?.coder?h(v.plan.coder)+' · ':''}${v.review?h(v.coders.join(' / '))+' · ':''}${fmt(v.start)} – ${fmt(v.end,true)} · ${v.step/1000}s · v${v.version}</small></div>
       <div class="vprogress"><small>${v.review?t('已复核','Reviewed'):t('我的进度','My progress')} &nbsp; ${v.complete} / ${v.n}</small><progress value="${v.complete}" max="${v.n}"></progress></div>
       <span class="blue">${action(v)} ${icon('right')}</span></button>`).join('')||`<p class="sub">${t('没有匹配项','No matches')}</p>`
     $$('[data-video]').forEach(b=>b.onclick=()=>go(b.dataset.video))
   }
   if(items.length){
-    $('#discover').onclick=discoveries
+    $('#discover').onclick=()=>discoveries(view.query)
     $('#allExport').onclick=async e=>{
       const b=e.currentTarget
       if(ready<items.length&&!confirm(t(`只导出已完成的 ${ready} 个视频，跳过其余 ${items.length-ready} 个。继续？`,`Export ${ready} completed videos and skip ${items.length-ready} unfinished videos?`)))return
       b.disabled=true
       try{
-        const blob=await api('library/export?reviews='+reviewTab)
+        const blob=await api('library/export?reviews='+reviewTab+view.query)
         const link=document.createElement('a')
-        link.href=URL.createObjectURL(blob);link.download='Sketchmark_'+(reviewTab?'Review_':'')+user.role+'.zip';link.click()
+        link.href=URL.createObjectURL(blob);link.download='Sketchmark_'+(reviewTab?'Review_':'')+user.role+(view.name?'_'+view.name+(view.owner?'_'+view.owner:''):'')+'.zip';link.click()
         setTimeout(()=>URL.revokeObjectURL(link.href),30000)
       }catch(e){toast(e.message)}
       finally{b.disabled=false}
@@ -127,7 +145,7 @@ function drawLibrary(){
   $('#reviewTab').onclick=()=>{reviewTab=true;go('')}
   $('#file').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)upload(f)}
   $('#upload').onclick=()=>$('#file').click()
-  if($('#drop'))$('#drop').onclick=$('#upload').onclick
+  if($('#drop'))$('#drop').onclick=$('#folder').onclick
   $('#import').onclick=()=>$('#packages').click()
   if($('#emptyImport'))$('#emptyImport').onclick=$('#import').onclick
   $('#packages').onchange=async e=>{
@@ -141,10 +159,10 @@ function drawLibrary(){
     b.disabled=true
     try{
       const res=await api('import',form,'POST')
-      reviewTab=true
+      reviewTab=true;selectSet(true)
       await go(res.items.length===1?res.items[0].id:'')
       const single=res.items.filter(i=>i.coders.length===1).length
-      toast(single?t(`${single} 段仅含一位标注者，请核对视频或导入两份 ZIP。`,`${single} clips have only one coder. Check media or import both ZIPs.`):t(`已载入 ${res.items.length} 段双人复核。`,`Loaded ${res.items.length} paired reviews.`))
+      toast(single?t(`${single} 段为单人标注，请核对分工。`,`${single} clips have one coder. Check assignments.`):t(`已载入 ${res.items.length} 段双人复核。`,`Loaded ${res.items.length} paired reviews.`))
     }catch(e){toast(e.message)}
     finally{b.disabled=false}
   }
@@ -153,7 +171,10 @@ document.ondragover=e=>{e.preventDefault();$('#drop')?.classList.add('over')}
 document.ondragleave=()=>$('#drop')?.classList.remove('over')
 document.ondrop=e=>{
   e.preventDefault();$('#drop')?.classList.remove('over')
-  if(!active&&user.role&&!dialog.open&&e.dataTransfer.files[0])upload(e.dataTransfer.files[0])
+  if(!active&&user.role&&!dialog.open&&e.dataTransfer.files[0]){
+    if(e.dataTransfer.files.length>1){$('#multi').files=e.dataTransfer.files;$('#multi').dispatchEvent(new Event('change'))}
+    else upload(e.dataTransfer.files[0])
+  }
 }
 function upload(file){
   const url=URL.createObjectURL(file)
@@ -203,7 +224,7 @@ function upload(file){
     }
     req.onload=()=>{
       finish()
-      if(req.status===200){dialog.close();go(JSON.parse(req.responseText).id)}
+      if(req.status===200){selectSet(false);dialog.close();go(JSON.parse(req.responseText).id)}
       else error(t('上传失败，请检查格式、大小和磁盘空间。','Upload failed. Check format, size and disk space.')+' '+req.status)
     }
     req.onerror=()=>{finish();error(t('连接中断，请重试','Connection lost, try again'))}
@@ -218,11 +239,12 @@ function upload(file){
     req.send(file)
   }
 }
+document.addEventListener('bookUpdated',()=>{if(!active)go('')})
 start()
 
-async function discoveries(){
+async function discoveries(query){
   let rows
-  try{rows=await api('findings?reviews='+reviewTab)}catch(e){return toast(e.message)}
+  try{rows=await api('findings?reviews='+reviewTab+query)}catch(e){return toast(e.message)}
   const labels=[...new Set(rows.map(r=>r.label).filter(Boolean))]
   modal(t('发现汇总','Discoveries'),`<div class="scroll"><p class="sub">${t('点击时码回到原视频。','Select a time to reopen the source.')}</p>
     <div class="row filters"><select id="kindFilter"><option value="">${t('所有类型','All types')}</option>

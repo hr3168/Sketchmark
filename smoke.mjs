@@ -239,6 +239,66 @@ try{
  await c.click('#library')
  await c.click('#exit')
  await c.waitForSelector('#coder')
+ const folder=join(data,'folder')
+ execFileSync(process.env.PYTHON_BIN||'python3',['-c',`
+from pathlib import Path
+import av,sys,shutil
+from plan import PLAN
+root=Path(sys.argv[1])
+inner=root/'nested'
+inner.mkdir(parents=True)
+for code,name in [('14','14  Test — Sample.mp4'),('21','21 Full.mp4'),('B01','b01　测试  (1).mp4')]:
+    with av.open(str(inner/name),'w') as out:
+        s=out.add_stream('libx264',rate=1)
+        s.width,s.height,s.pix_fmt=128,72,'yuv420p'
+        s.options={'preset':'ultrafast'}
+        for i in range(PLAN[code]['duration']//1000):
+            f=av.VideoFrame(128,72,'yuv420p')
+            for plane,value in zip(f.planes,(64+i%150,150,101)):
+                plane.update(bytes([value])*plane.buffer_size)
+            out.mux(s.encode(f))
+        out.mux(s.encode())
+for name in ['09-Short.mp4','19 Copy.mp4','19 Copy (1).mp4','140 unrelated.mp4','unmatched.mp4']:
+    shutil.copyfile(sys.argv[2],root/name)
+`,folder,clip])
+ const d=await open(third,'Coder02')
+ await d.setInputFiles('#directory',folder)
+ await d.waitForSelector('#applyPlan:enabled')
+ await d.waitForFunction(()=>document.querySelectorAll('.match-row input:checked').length===3)
+ assert.match(await d.locator('#row-09').innerText(),/片长不符/)
+ assert.match(await d.locator('#row-19').innerText(),/多份同编号/)
+ assert.match(await d.locator('#row-07').innerText(),/未找到/)
+ await capture(d,'matches')
+ await d.click('#applyPlan')
+ await d.waitForSelector('[data-set="Subset A"][aria-pressed="true"]')
+ assert.equal(await d.locator('.vrow').count(),2)
+ await capture(d,'sets')
+ await d.locator('.vrow').filter({hasText:'14  Test'}).click()
+ await d.waitForFunction(()=>Math.abs(document.querySelector('#player')?.currentTime-480)<0.1)
+ assert.equal(await d.locator('#interval').innerText(),'08:00 – 08:15')
+ await d.click('#library')
+ await d.click('[data-set="Subset B"]')
+ assert.equal(await d.locator('.vrow').count(),1)
+ await d.click('.vrow')
+ await d.waitForFunction(()=>Math.abs(document.querySelector('#player')?.currentTime-720)<.1)
+ await d.click('#library')
+ await d.click('[data-set="Remain"]')
+ assert.equal(await d.inputValue('#assignee'),'Coder02')
+ assert.equal(await d.locator('.vrow').count(),4)
+ await d.selectOption('#assignee','Coder01')
+ assert.equal(await d.locator('.vrow').count(),2)
+ await d.locator('.vrow').last().click()
+ await d.waitForFunction(()=>Math.abs(document.querySelector('#player')?.currentTime-1080)<.1)
+ await d.click('#library')
+ await d.setInputFiles('#directory',folder)
+ await d.waitForSelector('#applyPlan:enabled')
+ assert.match(await d.locator('#row-14').innerText(),/已添加/)
+ await d.click('#close')
+ await d.reload()
+ await d.waitForSelector('#assignee')
+ assert.equal(await d.locator('.vrow').count(),2)
+ await d.setViewportSize({width:390,height:850})
+ await capture(d,'remain-phone')
  assert.deepEqual(errors,[])
  console.log('PASS',id)
 }catch(e){await capture(a,'failure');throw e}

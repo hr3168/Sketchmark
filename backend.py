@@ -22,6 +22,8 @@ from pathlib import Path
 from typing import Annotated, Literal
 from uuid import uuid4
 
+from plan import PLAN, TOLERANCE, STEP, cuts, verify_link
+
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -138,11 +140,13 @@ def create_app(data: Path):
         CREATE TABLE IF NOT EXISTS marks(video TEXT, role TEXT, idx INT, body TEXT, done INT, rev INT,
             updated TEXT, PRIMARY KEY(video,role,idx));
         CREATE TABLE IF NOT EXISTS media_hashes(video TEXT PRIMARY KEY, digest TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS plan_links(video TEXT PRIMARY KEY, code TEXT, part INT, metadata TEXT,
+            UNIQUE(code,part));
         CREATE TABLE IF NOT EXISTS reviews(id TEXT PRIMARY KEY, owner TEXT, created TEXT, snapshot TEXT);
         CREATE TABLE IF NOT EXISTS decisions(video TEXT, idx INT, rev INT, body TEXT, role TEXT,
             updated TEXT, PRIMARY KEY(video,idx,rev));
         """)
-        con.execute('INSERT OR IGNORE INTO books VALUES(1,?,?)', ((ROOT/'codebook.json').read_text(), now()))
+        con.execute('INSERT OR IGNORE INTO books VALUES(1,?,?)', ((ROOT/'codebook.json').read_text(encoding='utf-8'), now()))
         # Earlier releases seeded a reserved ID. User uploads always use UUIDs.
         con.execute("DELETE FROM videos WHERE id='practice'")
 
@@ -185,6 +189,9 @@ def create_app(data: Path):
                 v['history'] = log
             return v
         v = video(con, vid)
+        link = con.execute('SELECT metadata FROM plan_links WHERE video=?',(vid,)).fetchone()
+        if link:
+            v['plan'] = json.loads(link[0])
         v['book'] = book(con, v['version'])
         fingerprint = con.execute('SELECT digest FROM media_hashes WHERE video=?', (vid,)).fetchone()
         v.update(review=False, decisions={}, marks={role:{}}, digest=fingerprint[0] if fingerprint else '')
@@ -210,8 +217,11 @@ def create_app(data: Path):
     def home(role=Depends(coder)):
         with db() as con:
             videos = []
+            links = {r['video']:json.loads(r['metadata']) for r in con.execute('SELECT * FROM plan_links')}
             for row in con.execute("SELECT * FROM videos ORDER BY rowid DESC"):
                 v = dict(row)
+                if v['id'] in links:
+                    v['plan'] = links[v['id']]
                 v['complete'] = con.execute('SELECT count(*) FROM marks WHERE video=? AND role=? AND done=1',
                                             (v['id'],role)).fetchone()[0]
                 videos.append(v)
@@ -219,9 +229,9 @@ def create_app(data: Path):
             for r in con.execute('SELECT id FROM reviews WHERE owner=? ORDER BY rowid DESC', (role,)):
                 item = details(con,r['id'],role)
                 reviews.append({k:item[k] for k in ('id','title','source','start','end','step','n','version','media')} |
-                               dict(coders=list(item['marks']),review=True,
+                               dict(coders=list(item['marks']),review=True,plan=item.get('plan'),
                                     complete=sum(d['outcome']!='pending' for d in item['decisions'].values())))
-            return dict(role=role, videos=videos, reviews=reviews, book=book(con))
+            return dict(role=role, videos=videos, reviews=reviews, book=book(con), plan=PLAN, tolerance=TOLERANCE)
 
     @app.put('/api/book')
     def save_book(item: Book, role=Depends(coder)):
@@ -235,6 +245,9 @@ def create_app(data: Path):
         with db(True) as con:
             check(book(con)['version'] == item.version, 'Codebook changed. Reload.', 409)
             con.execute('INSERT INTO books VALUES(?,?,?)', (item.version+1, dump(codes), now()))
+            # Round B and Remain can be imported before the codebook is revised.
+            con.execute("""UPDATE videos SET version=? WHERE id IN (SELECT video FROM plan_links)
+                           AND NOT EXISTS(SELECT 1 FROM marks WHERE video=videos.id)""",(item.version+1,))
             return book(con)
 
     @app.get('/media/{vid}')
@@ -251,6 +264,21 @@ def create_app(data: Path):
         check(0 < len(title.strip()) <= 140 and len(source) <= 500, 'Invalid video title or source')
         check(0 <= start < end <= duration <= 86400000 and step in (5000, 10000, 15000, 20000, 30000, 60000),
               'Invalid time range')
+        return await receive(request, title, duration, version, role, [(start,end,step,source,None)])
+
+    @app.post('/api/plan/{code}')
+    async def import_plan(code: str, request: Request, duration: int, title: str, role=Depends(coder)):
+        check(code in PLAN and 0 < len(title.strip()) <= 112,'Invalid plan or title')
+        try:
+            segments = [(c['start'],c['end'],STEP,code,c) for c in cuts(code,duration)]
+        except ValueError as exc:
+            raise HTTPException(400,str(exc)) from exc
+        with db() as con:
+            check(not con.execute('SELECT 1 FROM plan_links WHERE code=?',(code,)).fetchone(),
+                  '该编号已添加。 / Already imported.',409)
+        return await receive(request, title, duration, None, role, segments)
+
+    async def receive(request, title, duration, version, role, segments):
         size = int(request.headers.get('content-length', 0))
         check(12 <= size <= MAX_UPLOAD, 'File too large or empty', 413)
         check(shutil.disk_usage(data).free > size + 100_000_000, 'Insufficient space', 507)
@@ -273,15 +301,32 @@ def create_app(data: Path):
             check(ext == '.webm' or head[4:8] in (b'ftyp', b'moov', b'wide', b'mdat', b'free'),
                   'Use a browser-compatible MP4, MOV or WebM')
             dest = temp.with_suffix(ext)
-            n = (end-start+step-1)//step
+            ids = []
             with db(True) as con:
-                book(con, version)
+                version = book(con,version)['version']
+                digest = fingerprint.hexdigest()
+                if segments[0][-1]:
+                    code = segments[0][-1]['code']
+                    check(not con.execute('SELECT 1 FROM plan_links WHERE code=?',(code,)).fetchone(),
+                          '该编号已添加。 / Already imported.',409)
+                    check(not con.execute("""SELECT 1 FROM plan_links p JOIN media_hashes m ON m.video=p.video
+                                              WHERE m.digest=?""",(digest,)).fetchone(),
+                          '同一文件已对应另一编号。 / This file is already assigned to a different ID.')
                 temp.rename(dest)
-                con.execute('INSERT INTO media_hashes VALUES(?,?)', (vid,fingerprint.hexdigest()))
-                con.execute('INSERT INTO videos VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
-                            (vid, title.strip(), source.strip(), dest.name, duration, start,
-                             end, step, n, version, now(), role))
-            return dict(id=vid)
+                for start,end,step,source,link in segments:
+                    key = vid if not ids else uuid4().hex
+                    name = title.strip()
+                    if link:
+                        part = f" {link['part']}/2" if link['part'] else ''
+                        name = f"{link['subset']}{part} · {link['code']}  {name}"
+                        con.execute('INSERT INTO plan_links VALUES(?,?,?,?)',
+                                    (key,link['code'],link['part'],dump(link)))
+                    n = (end-start+step-1)//step
+                    con.execute('INSERT INTO media_hashes VALUES(?,?)', (key,digest))
+                    con.execute('INSERT INTO videos VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+                                (key,name,source.strip(),dest.name,duration,start,end,step,n,version,now(),role))
+                    ids.append(key)
+            return dict(id=vid,ids=ids)
         except BaseException:
             temp.unlink(missing_ok=True)
             if dest:
@@ -326,17 +371,17 @@ def create_app(data: Path):
         check(v['review'] or complete(v,role), 'Finish all windows first')
         return Response(bundle(v), media_type='application/zip')
 
-    def corpus(role, reviews=False):
+    def corpus(role, reviews=False, ids=None):
         with db() as con:
             rows = con.execute('SELECT id FROM reviews WHERE owner=? ORDER BY rowid', (role,)) if reviews else con.execute(
                 "SELECT id FROM videos ORDER BY rowid")
-            ids = [r[0] for r in rows]
-            return [details(con, vid, role, True) for vid in ids]
+            selected = set(ids.split(',')) if ids is not None else None
+            return [details(con, row[0], role, True) for row in rows if selected is None or row[0] in selected]
 
     @app.get('/api/findings')
-    def findings(reviews: bool=False, role=Depends(coder)):
+    def findings(reviews: bool=False, ids: str|None=None, role=Depends(coder)):
         result = []
-        for v in corpus(role,reviews):
+        for v in corpus(role,reviews,ids):
             names = {c['id']: c['name'] for c in v['book']['codes']}
             for r, rows in v['marks'].items():
                 for i, m in rows.items():
@@ -348,8 +393,8 @@ def create_app(data: Path):
         return result
 
     @app.get('/api/library/export')
-    def export_library(reviews: bool=False, role=Depends(coder)):
-        records = [v for v in corpus(role,reviews) if reviews or complete(v,role)]
+    def export_library(reviews: bool=False, ids: str|None=None, role=Depends(coder)):
+        records = [v for v in corpus(role,reviews,ids) if reviews or complete(v,role)]
         check(records, 'No completed videos to export')
         return Response(combine(records), media_type='application/zip')
 
@@ -367,16 +412,21 @@ def create_app(data: Path):
         # Two ZIPs compare their original snapshots. Never put peer rows in the local marks table.
         first = packages[0]
         if len(packages)==2:
-            check(set(first)==set(packages[1]), '两份文件的视频或时间窗口不一致。 / Video or window mismatch.')
+            second = packages[1]
+            # Only independently assigned Remain segments may be present on one side alone.
+            extra = [p[k] for p,q in ((first,second),(second,first)) for k in p.keys()-q.keys()]
+            check(all(r.get('plan',{}).get('subset')=='Remain' for r in extra)
+                  and len({(r['plan']['code'],r['plan']['part']) for r in extra})==len(extra),
+                  '两份文件的视频或时间窗口不一致。 / Video or window mismatch.')
             check(first_coder(first)!=first_coder(packages[1]), '两份文件的 Coder ID 相同。 / Duplicate Coder ID.')
         created = []
         with db(True) as con:
-            for key, record in first.items():
+            for key, record in (first if len(packages)==1 else second | first).items():
                 digest,start,end,step = key
                 peer = next(iter(record['marks']))
                 other = None
                 if len(packages)==2:
-                    other = packages[1][key]
+                    other = second.get(key) if key in first else None
                 elif peer!=role:
                     rows = con.execute("""
                         SELECT v.id FROM videos v JOIN media_hashes m ON v.id=m.video
@@ -388,10 +438,19 @@ def create_app(data: Path):
                     if done:
                         other = done[0]
                     else:
-                        started = con.execute("""SELECT 1 FROM marks a JOIN media_hashes m ON a.video=m.video
-                            WHERE m.digest=? AND a.role=? LIMIT 1""", (digest,role)).fetchone()
+                        if 'plan' in record:
+                            started = con.execute("""SELECT 1 FROM marks a JOIN plan_links p ON a.video=p.video
+                                WHERE p.code=? AND p.part=? AND a.role=? LIMIT 1""",
+                                (record['plan']['code'],record['plan']['part'],role)).fetchone()
+                        else:
+                            started = con.execute("""SELECT 1 FROM marks a JOIN media_hashes m ON a.video=m.video
+                                WHERE m.digest=? AND a.role=? LIMIT 1""", (digest,role)).fetchone()
                         check(not started, '本机标注未完成或窗口、手册不匹配，请核对后再导入。 / Incomplete or incompatible local coding.')
                 if other:
+                    if record.get('plan') and other.get('plan'):
+                        check(record['plan']==other['plan'], '任务编号或片段不一致。 / Plan mismatch.')
+                    elif other.get('plan'):
+                        record['plan'] = other['plan']
                     check(record['book']['codes']==other['book']['codes'], '两份编码手册不一致。 / Different codebooks.')
                     check(next(iter(other['marks']))!=peer, 'Duplicate Coder ID')
                     record['marks'].update(other['marks'])
@@ -454,6 +513,8 @@ def read_package(file):
                 v = clip.model_dump(by_alias=True)
                 check(clip.start<clip.end<=clip.duration and clip.step in (5000,10000,15000,20000,30000,60000)
                       and clip.n==(clip.end-clip.start+clip.step-1)//clip.step, 'Invalid segment')
+                if raw.get('plan') is not None:
+                    v['plan'] = verify_link(v,raw['plan'])
                 codes = v['book']['codes']
                 check(len({c['id'] for c in codes})==len(codes), 'Duplicate labels')
                 check(len(raw['marks'])==1,'Expected one coder')

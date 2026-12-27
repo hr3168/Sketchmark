@@ -205,3 +205,74 @@ def test_none_and_uncertain_exports(pair):
     original=a.get('/api/videos/'+rid).json()['marks']['A']['1']
     assert original['state']=='uncertain' and original['labels']==['layout']
     assert original['findings'][0]['kind']=='example'
+
+
+def add_planned(c,code,delta=0,tag=b'local'):
+    from plan import PLAN
+    params=dict(title='Test source',duration=PLAN[code]['duration']+delta)
+    return c.post('/api/plan/'+code,params=params,content=b'0000ftyp'+code.encode()+tag+bytes(64))
+
+
+def test_full_cut_list_and_rounds(tmp_path):
+    from plan import PLAN
+    c=client(tmp_path,'Coder01')
+    assert add_planned(c,'07',-5000).status_code==400
+    for key in PLAN:
+        assert add_planned(c,key,475).status_code==200
+    assert add_planned(c,'07').status_code==409
+    videos=c.get('/api/home').json()['videos']
+    assert len(videos)==36 and len(list((tmp_path/'media').iterdir()))==12
+    for key in PLAN:
+        before,centre,after=sorted([v for v in videos if v['plan']['code']==key],key=lambda v:v['start'])
+        assert before['start']==0 and before['end']==centre['start']
+        assert centre['end']==after['start'] and after['end']==PLAN[key]['duration']+475
+        assert after['plan']['coder']==before['plan']['coder']==PLAN[key]['coder']
+        assert centre['plan']['coder']==''
+        assert before['file']==centre['file']==after['file']
+    for subset in ('Subset A','Subset B'):
+        clips=[v for v in videos if v['plan']['subset']==subset]
+        assert len(clips)==6 and sum(v['n'] for v in clips)==560
+    for who in ('Coder01','Coder02'):
+        assert len([v for v in videos if v['plan']['coder']==who])==12
+    clip=next(v for v in videos if v['plan']['subset']=='Subset A' and v['plan']['code']=='14')
+    assert clip['start']==480000 and clip['end']==1080000
+    assert c.put('/api/videos/'+clip['id']+'/mark/0',json=empty(done=False)).status_code==200
+    book=c.get('/api/home').json()['book']
+    book['codes'].pop()
+    assert c.put('/api/book',json=book).status_code==200
+    for v in c.get('/api/home').json()['videos']:
+        assert v['version']==(1 if v['id']==clip['id'] else 2)
+
+
+def test_set_review(tmp_path):
+    a=client(tmp_path/'a','Coder01')
+    b=client(tmp_path/'b','Coder02')
+    c=client(tmp_path/'review','R')
+    def submit(user,code,part):
+        result=add_planned(user,code)
+        assert result.status_code==200
+        vid=result.json()['ids'][part]
+        url='/api/videos/'+vid
+        for idx in range(user.get(url).json()['n']):
+            assert user.put(url+'/mark/'+str(idx),json=empty()).status_code==200
+        return vid
+    shared=submit(a,'B01',0)
+    submit(b,'B01',0)
+    solo_a=submit(a,'14',1)
+    solo_b=submit(b,'21',1)
+    one=a.get('/api/library/export?ids='+shared)
+    assert len(readcsv(one,'all_windows.csv'))==16
+    both=a.get('/api/library/export')
+    assert len(readcsv(both,'all_windows.csv'))==48
+    other=b.get('/api/library/export')
+    assert send(c,one,b.get('/api/library/export?ids='+solo_b)).status_code==400
+    assert send(c,both,other).status_code==200
+    rows=c.get('/api/home').json()['reviews']
+    assert len(rows)==3
+    for row in rows:
+        assert len(row['coders'])==(1 if row['plan']['subset']=='Remain' else 2)
+    # Coding a shared section must not prevent importing a colleague's separate part.
+    before_id=next(v['id'] for v in b.get('/api/home').json()['videos'] if v['plan']['code']=='B01' and v['plan']['part']==1)
+    for i in range(4):
+        assert b.put(f'/api/videos/{before_id}/mark/{i}',json=empty()).status_code==200
+    assert send(a,b.get('/api/library/export?ids='+before_id)).status_code==200
