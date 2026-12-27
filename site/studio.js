@@ -1,12 +1,11 @@
-import {$,$$,main,user,t,zh,api,icon,btn,h,fmt,modal,dialog,error,toast,title,longTitle,dot,color} from './ui.js'
+import {$,$$,main,user,t,zh,api,icon,btn,h,fmt,modal,dialog,error,toast,title,longTitle,dot,color,statusOptions} from './ui.js'
 
 export const kinds={pattern:t('新模式','New pattern'),behaviour:t('新行为','New behaviour'),example:t('典型实例','Example')}
-const states={coded:t('目标行为','Target behaviour'),none:t('无','None'),target:t('目标行为（未分类）','Target (unclassified)'),uncertain:t('存疑','Unsure'),gap:t('不可观察','Not visible')}
+const states={coded:t('目标行为','Target behaviour'),...Object.fromEntries(statusOptions.map(({state,label})=>[state,label])),target:t('目标行为（未分类）','Target (unclassified)'),gap:t('不可观察','Not visible')}
 export const outcomes={keep:t('归入已有类别','Existing code'),pattern:t('补充操作模式','Add pattern'),behaviour:t('新增行为候选','Propose behaviour'),refine:t('修订类别边界','Refine definition'),exclude:t('排除','Exclude'),pending:t('待讨论','Discuss later')}
 const options=(dict,value)=>Object.entries(dict).map(([k,label])=>`<option value="${k}" ${k===value?'selected':''}>${h(label)}</option>`).join('')
 const same=(a,b)=>a.state===b.state&&a.labels.slice().sort().join()===b.labels.slice().sort().join()
 const star=f=>f.kind==='example'&&!f.text
-const isTarget=m=>m.state==='target'||(m.state==='coded'&&!!(m.labels.length||m.findings.length))
 const fresh=()=>({labels:[],state:'coded',note:'',done:false,findings:[],rev:0})
 
 export function studio(v,go){
@@ -251,18 +250,18 @@ export function studio(v,go){
     const starHint=!m.labels.length?t('先勾选草图行为','Select a behaviour first'):starred?t('取消本窗星标','Remove star'):t('将已勾选的行为标为典型实例','Star selected behaviours')
     $('#panel').innerHTML=`<div class="labelrow"><strong>${t('草图行为','Sketching behaviours')}</strong><small>${t('可多选','Select all that apply')}</small></div>
       <div class="choices">${buttons(m.labels)}</div>
-      <div class="states">
-        <button data-state="none" aria-pressed="${m.state==='none'}">${states.none} <kbd>9</kbd></button>
-        <button data-state="target" aria-pressed="${isTarget(m)}">${states.coded} <kbd>0</kbd></button>
-      </div>
-      ${['gap','uncertain'].includes(m.state)?`<small>${t('原记录','Previous status')} · ${states[m.state]}</small>`:''}
+      <div class="states">${statusOptions.map(({state,key,label})=>`
+        <button class="choice" data-state="${state}" aria-pressed="${m.state===state}">
+          <span class="box">${icon('check',14)}</span><span class="choiceText">${label}</span><kbd>${key}</kbd>
+        </button>`).join('')}</div>
+      ${['gap','target'].includes(m.state)?`<small>${t('原记录','Previous status')} · ${states[m.state]}</small>`:''}
       <div class="divider"></div><div class="labelrow">
       <strong>${t('新 Behaviour 和新 Pattern','New Behaviour & Pattern')}</strong>
       <button class="starTag" id="example" title="${starHint}" aria-pressed="${starred}" ${!m.labels.length?'disabled':''}>${icon('star',16)}${kinds.example}</button></div>
       <div class="row findings">${['pattern','behaviour'].map((k,i)=>`<button id="${k}">${icon(i?'flag':'branch',16)}${kinds[k]} <kbd>${i?'B':'P'}</kbd></button>`).join('')}</div>
       <div id="recorded">${m.findings.map((f,j)=>star(f)?'':`<div class="finding"><button data-at="${f.at}" class="ghost blue">${fmt(f.at,true)}</button><button data-edit="${j}" class="editfinding"><b>${kinds[f.kind]}${f.link?' · '+h(name(f.link)):''}</b> ${h(f.text)}</button></div>`).join('')}</div>
       <textarea id="note" rows="2" maxlength="5000" placeholder="${t('备注（可选）','Notes (optional)')}">${h(m.note)}</textarea>`
-    $$('.choice').forEach(b=>b.onclick=()=>toggleCode(b.dataset.code))
+    $$('.choices [data-code]').forEach(b=>b.onclick=()=>toggleCode(b.dataset.code))
     $$('[data-state]').forEach(b=>b.onclick=()=>state(b.dataset.state))
     $('#example').onclick=toggleStar
     for(const k of ['pattern','behaviour'])$('#'+k).onclick=()=>finding(k)
@@ -309,7 +308,7 @@ export function studio(v,go){
       if(m.findings.some(f=>!star(f)&&f.link===id))return toast(t('请先修改或删除关联的发现。','Edit or remove linked findings first.'))
       m.labels=m.labels.filter(x=>x!==id)
     }else m.labels.push(id)
-    m.state='coded'
+    if(m.state!=='uncertain')m.state='coded'
     changed()
   }
   function state(k){
@@ -320,15 +319,12 @@ export function studio(v,go){
       if(m.labels.length&&!confirm(t('这会清除本窗勾选和星标，继续？','Clear selections and star?')))return
       m.labels=[]
       setStar(m,null)
-    }else if(m.labels.length||m.findings.length){
-      if(m.state==='coded')return
-      k='coded'
     }
     m.state=m.state===k?'coded':k;changed()
   }
   function finish(){
     const m=row()
-    if(m.state==='coded'&&!m.labels.length&&!m.findings.length)return toast(t('请勾选行为，或选择「无」或「目标行为」。','Select a behaviour, None or Target behaviour.'))
+    if(m.state==='coded'&&!m.labels.length&&!m.findings.length)return toast(t('请勾选行为，或选择「无behaviour」或「存疑」。','Select a behaviour, No behaviour or Unsure.'))
     m.done=true;markDirty();flush();tiles()
     const next=indices.find(i=>i>idx&&!data[i]?.done)??indices.find(i=>!data[i]?.done)
     if(next===undefined){player.pause();footer();toast(t('所有窗口已完成，可导出标注。','All windows complete. Ready to export.'));return}
@@ -360,7 +356,7 @@ export function studio(v,go){
       const f={kind,link:linked?$('#link').value:'',at,text:$('#evidence').value.trim()}
       if(!f.text)return error(t('请填写描述','Enter a description'))
       if(f.link&&!m.labels.includes(f.link))m.labels.push(f.link)
-      m.state='coded'
+      if(m.state!=='uncertain')m.state='coded'
       if(old)m.findings[j]=f
       else m.findings.push(f)
       dialog.close();changed()
@@ -433,7 +429,8 @@ export function studio(v,go){
       '[':()=>move(-1),']':()=>move(1)}
     if(noMedia)for(const key of [' ','r','c','arrowleft','arrowright'])delete actions[key]
     if(!locked){
-      Object.assign(actions,{p:()=>finding('pattern'),b:()=>finding('behaviour'),9:()=>state('none'),0:()=>state('target'),enter:finish})
+      Object.assign(actions,{p:()=>finding('pattern'),b:()=>finding('behaviour'),enter:finish})
+      for(const opt of statusOptions)actions[opt.key]=()=>state(opt.state)
       codes.slice(0,8).forEach((c,i)=>actions[i+1]=()=>toggleCode(c.id))
     }
     if(actions[key]){e.preventDefault();if(!e.repeat||key.startsWith('arrow'))actions[key]()}

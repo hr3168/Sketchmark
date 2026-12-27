@@ -171,7 +171,7 @@ def test_parallel_and_video(pair):
     assert r.status_code==206 and len(r.content)==64
 
 
-def test_representative_tag_and_binary_shortcuts(pair):
+def test_representative_tag_and_legacy_target(pair):
     a,b=pair
     url=upload(a)
     example=dict(at=1215,kind='example',link='revision')
@@ -189,3 +189,19 @@ def test_representative_tag_and_binary_shortcuts(pair):
     windows=readcsv(a.get(url+'/export'),'windows.csv')
     assert windows[0]['layout']==windows[0]['revision']=='1'
     assert windows[1]['state']=='target' and windows[1]['revision']==''
+
+
+def test_none_and_uncertain_exports(pair):
+    a,_=pair
+    url=upload(a)
+    row=empty(state='uncertain',labels=['layout'],findings=[dict(at=16200,kind='example',link='layout')])
+    assert a.put(url+'/mark/0',json=empty()).status_code==200
+    assert a.put(url+'/mark/1',json=row).status_code==200
+    result=a.get('/api/library/export')
+    no,maybe=readcsv(result,'all_windows.csv')
+    assert (no['state'],no['layout'],no['revision'])==('none','0','0')
+    assert (maybe['state'],maybe['labels'],maybe['layout'],maybe['revision'])==('uncertain','layout','','')
+    rid=send(a,result).json()['items'][0]['id']
+    original=a.get('/api/videos/'+rid).json()['marks']['A']['1']
+    assert original['state']=='uncertain' and original['labels']==['layout']
+    assert original['findings'][0]['kind']=='example'

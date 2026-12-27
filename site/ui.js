@@ -122,7 +122,11 @@ function editor(book){
     }catch(e){error(e.message)}
   }
 }
+export const statusOptions=[
+  {state:'none',key:'9',label:t('无behaviour','No behaviour')},
+  {state:'uncertain',key:'0',label:t('存疑','Unsure')}
+]
 export function shortcuts(){
-  const keys=[['Space',t('播放 / 暂停','Play / pause')],['←  →',t('前后跳转 3 秒','Seek 3 seconds')],['[  ]',t('切换时间窗','Previous / next window')],['R',t('重播当前窗口','Replay window')],['C',t('前后各多看 5 秒','Play with 5s context')],['1 – 8',t('切换行为，可多选','Toggle behaviours')],['9',t('无','None')],['0',t('目标行为','Target behaviour')],['P',t('记录新模式','New pattern')],['B',t('记录新行为','New behaviour')],['Enter',t('确认并前往下一个未完成窗口','Confirm and go to the next unfinished window')],['Esc',t('关闭弹窗','Dismiss dialog')]]
+  const keys=[['Space',t('播放 / 暂停','Play / pause')],['←  →',t('前后跳转 3 秒','Seek 3 seconds')],['[  ]',t('切换时间窗','Previous / next window')],['R',t('重播当前窗口','Replay window')],['C',t('前后各多看 5 秒','Play with 5s context')],['1 – 8',t('切换行为，可多选','Toggle behaviours')],...statusOptions.map(({key,label})=>[key,label]),['P',t('记录新模式','New pattern')],['B',t('记录新行为','New behaviour')],['Enter',t('确认并前往下一个未完成窗口','Confirm and go to the next unfinished window')],['Esc',t('关闭弹窗','Dismiss dialog')]]
   modal(t('键盘快捷键','Keyboard shortcuts'),`<div class="scroll">${keys.map(([k,l])=>`<div class="pair"><span>${l}</span><kbd>${k}</kbd></div>`).join('')}</div>`)
 }
