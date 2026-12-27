@@ -24,7 +24,7 @@ button.ghost{background:transparent;border-color:transparent;color:#535e72;paddi
 button.ghost:not(:disabled):hover,button.here{background:var(--light);color:var(--blue);border-color:transparent}
 button.blue,.blue{color:var(--blue)}
 button.danger,#error,.danger{color:#b0352b}
-button[aria-label]:not(.poster){padding:0;width:36px}
+button[aria-label]{padding:0;width:36px}
 svg,.dot{flex-shrink:0}
 small,.sub,.privacy,.labelrow small{font-size:12px;font-weight:450;color:var(--muted)}
 .sub{font-size:14px;line-height:1.7}
@@ -66,32 +66,16 @@ button.primary kbd{color:#fff;background:#ffffff20;border-color:#ffffff38}
 .headline h1{margin-top:9px;display:flex;gap:12px;align-items:center}
 .headline h1 small{background:#e8ebf3;padding:4px 10px;border-radius:10px;font-size:14px;letter-spacing:0}
 .library>.privacy{margin:15px 0 30px}
-.empty{display:grid;grid-template-columns:1.38fr 1fr;gap:24px}
-.drop,.practice,.navigator,.side,#items,.media{background:#fff;border-radius:15px;box-shadow:var(--card);border:1px solid var(--border)}
-.drop{flex-direction:column;border:1.5px dashed #b2bee9;background:#fdfdff;min-height:292px;white-space:normal;color:#687187;font-weight:400;font-size:14px;gap:9px}
+.drop,.navigator,.side,#items,.media{background:#fff;border-radius:15px;box-shadow:var(--card);border:1px solid var(--border)}
+.drop{width:100%;flex-direction:column;border:1.5px dashed #b2bee9;background:#fdfdff;min-height:292px;white-space:normal;color:#687187;font-weight:400;font-size:14px;gap:9px}
 .drop strong{color:var(--ink);font-weight:600;font-size:19px;letter-spacing:-.02em}
 .drop small{font-size:12px;margin-top:12px;color:#818a9f}
 .cloud{width:68px;height:68px;display:grid;place-items:center;color:var(--blue);background:var(--light);border-radius:20px;margin-bottom:12px;transform:rotate(-6deg)}
 .cloud svg{transform:rotate(6deg)}
 .drop:hover:not(:disabled),.drop.over{border-color:#6475e4;background:#f1f4ff}
-.practice{overflow:hidden}
-.poster{display:block;border-radius:0;border:0;border-bottom:1px solid var(--border);padding:0;position:relative;width:100%;overflow:hidden}
-.poster img{display:block;width:100%;aspect-ratio:16/9}
-.poster span,.poster time{position:absolute;display:grid;place-items:center}
-.poster span{inset:0;margin:auto;background:#232942e8;color:white;border-radius:100%;width:50px;height:50px;box-shadow:0 3px 12px #1e223330}
-.poster:hover span{background:var(--blue)}
-.poster time{bottom:10px;right:11px;padding:4px 7px;border-radius:5px;color:#fff;background:#21263bd9;font-size:11px;font-variant-numeric:tabular-nums}
-.practiceText{display:flex;justify-content:space-between;align-items:center;padding:18px 21px}
-.practiceText h3{margin-top:4px}
 .guide{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;margin-top:40px;border-top:1px solid #dce0e9;padding-top:28px}
 .guide b{display:inline-block;font-size:12px;color:var(--blue);padding:3px 7px;background:#e8ecfe;margin-right:10px;border-radius:5px}
 .guide p{color:var(--muted);line-height:1.6;font-size:13px;margin-top:9px}
-.smallpractice .practice{display:flex;margin-top:28px;align-items:center;max-width:440px}
-.smallpractice .poster{width:125px;border:0}
-.smallpractice .poster span{width:30px;height:30px}
-.smallpractice time{display:none}
-.smallpractice .practiceText{flex:1;padding:8px 12px}
-.smallpractice h3{font-size:14px}
 .listbar{margin:0 0 16px;justify-content:space-between}
 .listbar input{max-width:300px}
 .listbar select{width:auto}
@@ -246,11 +230,11 @@ button.pbutton,button.pbutton:hover:not(:disabled){border:0;background:white;col
  .studio{width:94%}.screen video{min-height:0;max-height:55dvh}
  .choices{grid-template-columns:1fr 1fr}
  header{padding:0 2%;gap:3px}.sep{margin:0 6px}
- .guide,.empty{gap:14px}.empty{grid-template-columns:1fr 1fr}
+ .guide{gap:14px}
  .drop{min-height:220px}.guide{font-size:13px}
 
 
- .practiceText{padding:12px}.vrow{grid-template-columns:90px 1fr auto;padding:12px;gap:13px}
+ .vrow{grid-template-columns:90px 1fr auto;padding:12px;gap:13px}
  .vprogress{display:none}.navigator{margin-top:10px;padding:10px 14px}
 }
 @media(max-width:720px){
@@ -258,7 +242,7 @@ button.pbutton,button.pbutton:hover:not(:disabled){border:0;background:white;col
  header button.ghost{padding:0 6px;font-size:12px}
  header button.ghost[aria-label]{width:27px}
  .brand{font-size:0;gap:0}.brand img{width:28px;height:28px}
- .empty,.guide,.choices{grid-template-columns:1fr}
+ .guide,.choices{grid-template-columns:1fr}
  .library{padding-top:25px}.headline .eyebrow,.workhead .eyebrow{font-size:9px}
  h1{font-size:26px}.headline button.big{padding:0 10px}
  .headline #refresh{display:none}.workhead{gap:4px;flex-wrap:wrap;padding:10px 0}
@@ -269,7 +253,6 @@ button.pbutton,button.pbutton:hover:not(:disabled){border:0;background:white;col
  #legend{gap:3px;font-size:10px}#legend span:nth-child(2),#legend i{margin-left:2px}
  .vrow{grid-template-columns:1fr auto}.vrow video{display:none}
  .tiles{gap:4px}.tile{font-size:11px}
- .smallpractice .poster{width:82px}.smallpractice .practiceText{gap:4px}
  .scroll{padding:15px}.dhead,footer{padding:12px 15px}
  .triple input:not([type=range]){padding:8px 4px}
 }
@@ -282,6 +265,5 @@ button.pbutton,button.pbutton:hover:not(:disabled){border:0;background:white;col
 @media(max-width:560px){.controls #continuous{font-size:10px;padding:0 3px}.controls #look{font-size:10px}.controls #sound{display:none}.controls .row{gap:1px}}
 
 .tools.sections{margin:24px 0 20px;padding-bottom:14px;border-bottom:1px solid var(--border);flex-wrap:wrap;gap:12px}
-.review-empty{width:100%}
 .screen .missing{padding:30px;max-width:420px;line-height:1.7;text-align:center}
 @media(max-width:720px){.library .headline{flex-wrap:wrap;gap:16px}.role span{display:none}.sections .row button{font-size:12px}.welcome-inner{padding:28px}}

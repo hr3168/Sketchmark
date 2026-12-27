@@ -20,4 +20,3 @@ __pycache__/
 *.part
 .DS_Store
 access.json
-!/practice.mp4

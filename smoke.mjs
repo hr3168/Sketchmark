@@ -4,11 +4,25 @@ import {mkdtempSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 const {chromium}=createRequire(import.meta.url)('playwright')
-import {spawn} from 'node:child_process'
+import {spawn,execFileSync} from 'node:child_process'
 import {setTimeout as delay} from 'node:timers/promises'
 import assert from 'node:assert/strict'
 const data=mkdtempSync(join(tmpdir(),'sketchmark-test-'))
 console.log('Smoke outputs:', data)
+// Make a temporary seekable clip, independent of the user's video library.
+const clip=join(data,'test.mp4')
+execFileSync(process.env.PYTHON_BIN||'python3',['-c',`
+import sys, av
+with av.open(sys.argv[1], 'w') as out:
+    stream=out.add_stream('libx264', rate=10)
+    stream.width,stream.height,stream.pix_fmt=640,360,'yuv420p'
+    for i in range(450):
+        frame=av.VideoFrame(640,360,'yuv420p')
+        for plane,value in zip(frame.planes,(64+i//5,140,120)):
+            plane.update(bytes([value])*plane.buffer_size)
+        out.mux(stream.encode(frame))
+    out.mux(stream.encode())
+`,clip])
 const servers=[]
 async function serve(port){
  const origin='http://127.0.0.1:'+port
@@ -43,7 +57,10 @@ async function open(origin,role){
 const a=await open(first,'RH01')
 try{
  await capture(a,'home')
- await a.click('[data-video="practice"]')
+ await a.waitForSelector('#drop')
+ assert.equal(await a.locator('[data-video],main video').count(),0)
+ await a.setInputFiles('#file',clip)
+ await a.click('#send:enabled')
  await a.waitForSelector('#player')
  await a.waitForFunction(()=>document.querySelector('#player').readyState>=2)
  await a.click('#continuous')
@@ -79,7 +96,7 @@ try{
  await a.click('#play')
  await a.setViewportSize({width:1440,height:900})
  await a.click('#library')
- await a.setInputFiles('#file','practice.mp4')
+ await a.setInputFiles('#file',clip)
  await a.waitForSelector('#send:enabled')
  await capture(a,'upload')
  await a.fill('#name','Sample <video> & Test')
@@ -88,7 +105,7 @@ try{
  await a.click('#send')
  await a.waitForSelector('#player')
  const id=new URL(a.url()).searchParams.get('video')
- assert(id&&id!=='practice')
+ assert(id)
  assert.equal(await a.locator('#example').isDisabled(),true)
  await a.keyboard.press('1')
  await a.click('#example')
@@ -130,11 +147,14 @@ try{
  await a.waitForSelector('#saved:disabled:not(.danger)')
  await a.click('#confirm')
  await a.click('#library')
+ await a.waitForSelector('#allExport:enabled')
+ assert.equal(await a.locator('[data-video]').count(),2)
+ a.once('dialog',d=>d.accept()) // Skip the incomplete full-length clip.
  const outA=a.waitForEvent('download')
  await a.click('#allExport')
  await (await outA).saveAs(join(data,'RH01.zip'))
  const b=await open(second,'林2')
- await b.setInputFiles('#file','practice.mp4')
+ await b.setInputFiles('#file',clip)
  await b.waitForSelector('#send:enabled')
  await b.fill('#name','Renamed')
  await b.fill('#from','00:02')

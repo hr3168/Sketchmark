@@ -72,14 +72,8 @@ function action(v){
 }
 function drawLibrary(){
   header(user.book)
-  const training=library.find(v=>v.id==='practice')
-  const real=library.filter(v=>v.id!=='practice')
-  const items=reviewTab?reviews:real
+  const items=reviewTab?reviews:library
   const ready=items.filter(v=>v.review||v.complete===v.n).length
-  const practice=`<article class="practice">
-    <button class="poster" data-video="practice" aria-label="${t('打开练习','Open practice')}"><img alt="" src="chairs.webp"><span>${icon('play',20)}</span><time>00:45</time></button>
-    <div class="practiceText"><div><small class="eyebrow">${t('练习','PRACTICE')}</small><h3>${t('椅子草图','Chair studies')}</h3></div>
-    <button class="ghost blue" data-video="practice">${action(training)}${icon('go')}</button></div></article>`
   main.className='library'
   main.innerHTML=`<div class="headline">
     <h1>${t('视频库','Video library')}</h1>
@@ -87,23 +81,22 @@ function drawLibrary(){
     <button id="import">${icon('layers')}${t('导入复核','Import for review')}</button>
     <button class="primary big" id="upload">${icon('plus')}${t('添加视频','Add video')}</button></div></div>
     <div class="row tools sections">
-      <div class="row tabs"><button class="ghost ${reviewTab?'':'here'}" id="localTab">${t('我的标注','My coding')} · ${real.length}</button>
+      <div class="row tabs"><button class="ghost ${reviewTab?'':'here'}" id="localTab">${t('我的标注','My coding')} · ${library.length}</button>
       <button class="ghost ${reviewTab?'here':''}" id="reviewTab">${t('复核','Reviews')} · ${reviews.length}</button></div>
       ${items.length?`<div class="row"><button class="ghost blue" id="discover">${icon('branch')}${t('发现汇总','Discoveries')}</button>
-      <button id="allExport" ${ready?'':'disabled'} title="${t('只导出已完成的正式视频','Export completed videos only')}">${icon('download')}${reviewTab?t('导出复核','Export reviews'):t('导出我的标注','Export my coding')} (${ready})</button></div>`:''}
+      <button id="allExport" ${ready?'':'disabled'} title="${t('只导出已完成的视频','Export completed videos only')}">${icon('download')}${reviewTab?t('导出复核','Export reviews'):t('导出我的标注','Export my coding')} (${ready})</button></div>`:''}
     </div>
     ${items.length?`<div class="row listbar">
       <input id="search" type="search" placeholder="${t('搜索视频或来源','Search title or source')}">
       <select id="filter"><option value="all">${t('全部状态','All statuses')}</option><option value="todo">${t('未完成','Unfinished')}</option><option value="done">${t('已完成','Completed')}</option></select></div>
-      <div id="items"></div>${reviewTab?'':`<div class="smallpractice">${practice}</div>`}`:
-      reviewTab?`<button class="drop review-empty" id="emptyImport">${icon('layers',30)}${t('选择一份或两份标注 ZIP','Select one or two coding ZIPs')}</button>`:
-      `<div class="empty"><button id="drop" class="drop"><span class="cloud">${icon('cloud',34)}</span>
+      <div id="items"></div>`:
+      reviewTab?`<button class="drop" id="emptyImport">${icon('layers',30)}${t('选择一份或两份标注 ZIP','Select one or two coding ZIPs')}</button>`:
+      `<button id="drop" class="drop"><span class="cloud">${icon('cloud',34)}</span>
      <strong>${t('拖入第一个视频','Drop your first video here')}</strong>
      <span>${t('或点击选择本地文件','or click to select a local file')}</span>
-     <small>MP4 · MOV · WebM &nbsp; / &nbsp; 16 GB</small></button>${practice}</div>`}
+     <small>MP4 · MOV · WebM &nbsp; / &nbsp; 16 GB</small></button>`}
     <input hidden type="file" accept=".mp4,.m4v,.mov,.webm,video/mp4,video/webm,video/quicktime" id="file">
     <input hidden type="file" accept=".zip,application/zip" multiple id="packages">`
-  function openRows(){ $$('[data-video]').forEach(b=>b.onclick=()=>go(b.dataset.video)) }
   function list(){
     const term=$('#search').value.trim().toLowerCase(),flt=$('#filter').value
     const vs=items.filter(v=>(v.title+' '+v.source).toLowerCase().includes(term)&&
@@ -113,7 +106,7 @@ function drawLibrary(){
       <div class="vname"><strong>${h(v.title)}</strong><small>${v.review?h(v.coders.join(' / '))+' · ':''}${fmt(v.start)} – ${fmt(v.end,true)} · ${v.step/1000}s · v${v.version}</small></div>
       <div class="vprogress"><small>${v.review?t('已复核','Reviewed'):t('我的进度','My progress')} &nbsp; ${v.complete} / ${v.n}</small><progress value="${v.complete}" max="${v.n}"></progress></div>
       <span class="blue">${action(v)} ${icon('right')}</span></button>`).join('')||`<p class="sub">${t('没有匹配项','No matches')}</p>`
-    openRows()
+    $$('[data-video]').forEach(b=>b.onclick=()=>go(b.dataset.video))
   }
   if(items.length){
     $('#discover').onclick=discoveries
@@ -130,7 +123,6 @@ function drawLibrary(){
       finally{b.disabled=false}
     }
     $('#search').oninput=$('#filter').onchange=list;list()}
-  openRows()
   $('#localTab').onclick=()=>{reviewTab=false;go('')}
   $('#reviewTab').onclick=()=>{reviewTab=true;go('')}
   $('#file').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)upload(f)}

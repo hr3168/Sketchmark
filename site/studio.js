@@ -15,7 +15,7 @@ export function studio(v,go){
   const joint=!!v.review, locked=joint, coders=Object.keys(v.marks)
   const paired=joint&&coders.length===2
   const noMedia=joint&&!v.media
-  const path='videos/'+v.id, practice=v.id==='practice'
+  const path='videos/'+v.id
   const indices=Array.from({length:v.n},(_,i)=>i)
   const from=i=>v.start+i*v.step, to=i=>Math.min(v.end,from(i)+v.step)
   const completed=()=>Object.values(data).filter(m=>m.done).length
@@ -40,7 +40,7 @@ export function studio(v,go){
   const countText=()=>joint?t(`${indices.filter(needsReview).length} 窗待复核`,`${indices.filter(needsReview).length} to review`):`${completed()} / ${v.n}`
   main.className='studio'
   main.innerHTML=`<div class="workhead">
-    <div class="videoName"><div class="eyebrow">${practice?t('练习视频','PRACTICE'):'STUDY 01'} &nbsp; / &nbsp; ${joint?t('复核','REVIEW'):t('独立标注','INDEPENDENT CODING')}</div><h2 title="${h(v.title)}">${h(v.title)}</h2></div>
+    <div class="videoName"><div class="eyebrow">STUDY 01 &nbsp; / &nbsp; ${joint?t('复核','REVIEW'):t('独立标注','INDEPENDENT CODING')}</div><h2 title="${h(v.title)}">${h(v.title)}</h2></div>
     <div class="grow"></div>
     <button id="saved" class="ghost saved"></button>
     <button class="primary" id="export">${icon('download')}${joint?t('导出复核','Export review'):t('导出标注','Export coding')}</button>
@@ -48,7 +48,7 @@ export function studio(v,go){
     <div class="workgrid">
     <div class="left">
     <section class="media">
-      <div class="screen"><video id="player" playsinline muted preload="auto" ${practice?'poster="chairs.webp"':''}></video><div class="overlay" hidden></div><span id="context" hidden></span></div>
+      <div class="screen"><video id="player" playsinline muted preload="auto"></video><div class="overlay" hidden></div><span id="context" hidden></span></div>
       <div class="controls">
         <div class="track"><div id="rangeMark"></div><input id="seek" aria-label="Seek" type="range" min="0" max="${v.duration}" step="1" value="${from(idx)}"></div>
         <div class="row">

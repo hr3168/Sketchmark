@@ -1,6 +1,7 @@
 import csv
 import io
 import json
+import sqlite3
 from urllib.parse import quote
 from concurrent.futures import ThreadPoolExecutor
 from zipfile import ZipFile
@@ -8,7 +9,7 @@ from zipfile import ZipFile
 import pytest
 from fastapi.testclient import TestClient
 
-from backend import ROOT, create_app
+from backend import create_app
 
 
 def client(data, coder):
@@ -23,7 +24,9 @@ def pair(tmp_path):
 
 def upload(a):
     p=dict(title='Test',source='trial',duration=45000,start=1000,end=17000,step=15000,version=1)
-    r=a.post('/api/videos',params=p,content=(ROOT/'practice.mp4').read_bytes())
+    # The server validates the container header. The browser test covers decoding.
+    content = bytes.fromhex('000000146674797069736f6d0000020069736f6d') + bytes(128)
+    r=a.post('/api/videos',params=p,content=content)
     assert r.status_code==200,r.text
     return '/api/videos/'+r.json()['id']
 
@@ -50,6 +53,22 @@ def complete(c):
     assert c.get(url+'/export').status_code==400
     assert c.put(url+'/mark/1',json=empty(state='uncertain',note='=UNSURE')).status_code==200
     return url
+
+
+def test_empty_library_and_upgrade(tmp_path):
+    a=client(tmp_path,'A')
+    assert a.get('/api/home').json()['videos']==[]
+    url=complete(a)
+    before=a.get(url).json()
+    with sqlite3.connect(tmp_path/'coding.sqlite3') as db:
+        db.execute("INSERT INTO videos(id) VALUES('practice')")
+    for _ in range(2):
+        upgraded=client(tmp_path,'A')
+        assert [v['id'] for v in upgraded.get('/api/home').json()['videos']]==[before['id']]
+        assert upgraded.get(url).json()==before
+        assert upgraded.get('/media/practice').status_code==404
+        assert upgraded.get('/api/videos/practice').status_code==404
+        assert len(readcsv(upgraded.get('/api/library/export'),'all_windows.csv'))==2
 
 
 def test_separate_computers(tmp_path):

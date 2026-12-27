@@ -143,12 +143,11 @@ def create_app(data: Path):
             updated TEXT, PRIMARY KEY(video,idx,rev));
         """)
         con.execute('INSERT OR IGNORE INTO books VALUES(1,?,?)', ((ROOT/'codebook.json').read_text(), now()))
-        con.execute('INSERT OR IGNORE INTO videos VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
-                    ('practice', 'Chair studies', 'Sketchmark · practice', 'practice.mp4',
-                     45000, 0, 45000, 15000, 3, 1, now(), '-'))
+        # Earlier releases seeded a reserved ID. User uploads always use UUIDs.
+        con.execute("DELETE FROM videos WHERE id='practice'")
 
         # Older local libraries have random video IDs but no fingerprints.
-        for row in con.execute("SELECT id,file FROM videos WHERE id!='practice' AND id NOT IN (SELECT video FROM media_hashes)"):
+        for row in con.execute("SELECT id,file FROM videos WHERE id NOT IN (SELECT video FROM media_hashes)"):
             media = data/'media'/row['file']
             if media.is_file():
                 with media.open('rb') as fp:
@@ -211,7 +210,7 @@ def create_app(data: Path):
     def home(role=Depends(coder)):
         with db() as con:
             videos = []
-            for row in con.execute("SELECT * FROM videos ORDER BY (id='practice'),rowid DESC"):
+            for row in con.execute("SELECT * FROM videos ORDER BY rowid DESC"):
                 v = dict(row)
                 v['complete'] = con.execute('SELECT count(*) FROM marks WHERE video=? AND role=? AND done=1',
                                             (v['id'],role)).fetchone()[0]
@@ -242,7 +241,7 @@ def create_app(data: Path):
     def stream(vid: str):
         with db() as con:
             v = video(con, vid)
-        file = ROOT/'practice.mp4' if vid == 'practice' else data/'media'/v['file']
+        file = data/'media'/v['file']
         check(file.is_file(), 'Missing media file', 404)
         return FileResponse(file, media_type='video/webm' if file.suffix == '.webm' else 'video/mp4')
 
@@ -330,7 +329,7 @@ def create_app(data: Path):
     def corpus(role, reviews=False):
         with db() as con:
             rows = con.execute('SELECT id FROM reviews WHERE owner=? ORDER BY rowid', (role,)) if reviews else con.execute(
-                "SELECT id FROM videos WHERE id!='practice' ORDER BY rowid")
+                "SELECT id FROM videos ORDER BY rowid")
             ids = [r[0] for r in rows]
             return [details(con, vid, role, True) for vid in ids]
 
