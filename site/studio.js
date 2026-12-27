@@ -79,7 +79,7 @@ export function studio(v,go){
   const player=$('#player'), seek=$('#seek')
   player.muted=true
   player.onloadedmetadata=()=>{player.currentTime=focusTime/1000;clock()}
-  player.onerror=()=>{const o=$('.overlay');o.hidden=false;o.textContent=t('播放失败。请刷新或使用 H.264 MP4。','Playback failed. Refresh or try H.264 MP4.')}
+  player.onerror=()=>{const o=$('.overlay');o.hidden=false;o.textContent=t('播放失败。如果原片已移动，请返回视频库重新关联。','Playback failed. If the original moved, relink it in the library.')}
   if(noMedia){
     player.hidden=true
     $('.controls').hidden=true

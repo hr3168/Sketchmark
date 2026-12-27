@@ -2,6 +2,7 @@ import csv
 import io
 import json
 import sqlite3
+from unittest.mock import patch
 from urllib.parse import quote
 from concurrent.futures import ThreadPoolExecutor
 from zipfile import ZipFile
@@ -14,7 +15,9 @@ from backend import create_app
 
 def client(data, coder):
     app = create_app(data)
-    return TestClient(app, headers={'X-Coder-ID':quote(coder)})
+    c=TestClient(app, headers={'X-Coder-ID':quote(coder)})
+    c.data_dir=data
+    return c
 
 
 @pytest.fixture
@@ -22,11 +25,24 @@ def pair(tmp_path):
     return client(tmp_path,'A'),client(tmp_path,'B')
 
 
-def upload(a):
+def pick(c, path, kind='file'):
+    with patch('backend.choose_path',return_value=path):
+        return c.post('/api/pick/'+kind).json()
+
+
+def select_video(c, name, content):
+    path=c.data_dir/name
+    if not path.exists() or path.read_bytes()!=content:
+        path.write_bytes(content)
+    return pick(c,path)['files'][0]['token']
+
+
+def add_video(a):
     p=dict(title='Test',source='trial',duration=45000,start=1000,end=17000,step=15000,version=1)
     # The server validates the container header. The browser test covers decoding.
     content = bytes.fromhex('000000146674797069736f6d0000020069736f6d') + bytes(128)
-    r=a.post('/api/videos',params=p,content=content)
+    p['token']=select_video(a,'test.mp4',content)
+    r=a.post('/api/videos',params=p)
     assert r.status_code==200,r.text
     return '/api/videos/'+r.json()['id']
 
@@ -45,7 +61,7 @@ def send(c, *exports):
 
 
 def complete(c):
-    url=upload(c)
+    url=add_video(c)
     finding=dict(at=1200,kind='pattern',link='revision',text='before and after')
     one=empty(labels=['revision'],state='coded',findings=[finding])
     assert c.put(url+'/mark/0',json=one).status_code==200
@@ -76,7 +92,7 @@ def test_separate_computers(tmp_path):
     b=client(tmp_path/'second','UX-2')
     c=client(tmp_path/'review','Reviewer_3')
     first=complete(a)
-    second=upload(b)
+    second=add_video(b)
     assert first!=second
     for i in (0,1):
         assert b.put(second+'/mark/'+str(i),json=empty()).status_code==200
@@ -89,7 +105,7 @@ def test_separate_computers(tmp_path):
     assert send(c,a_zip,b_zip).status_code==200
     v=c.get('/api/home').json()['reviews'][0]
     assert v['media'] is None and set(v['coders'])=={'角色甲','UX-2'}
-    local_video=upload(c)
+    local_video=add_video(c)
     assert c.get('/api/home').json()['reviews'][0]['media']==local_video.split('/')[-1]
     assert send(c,a_zip,b_zip).json()['items'][0]['id']==v['id']
     rid=send(a,b_zip).json()['items'][0]['id']
@@ -146,7 +162,7 @@ def test_mismatch_and_identity(tmp_path):
 
 def test_invalid_and_version(pair):
     a,b=pair
-    url=upload(a)
+    url=add_video(a)
     book=a.get(url).json()['book']
     book['codes'].pop()
     assert a.put('/api/book',json=book).json()['version']==2
@@ -163,7 +179,7 @@ def test_invalid_and_version(pair):
 
 def test_parallel_and_video(pair):
     a,b=pair
-    url=upload(a)
+    url=add_video(a)
     with ThreadPoolExecutor(4) as pool:
         responses=list(pool.map(lambda c:c.put(url+'/mark/0',json=empty()).status_code,[a,b,a,b]))
     assert sorted(responses)==[200,200,409,409]
@@ -173,7 +189,7 @@ def test_parallel_and_video(pair):
 
 def test_representative_tag_and_legacy_target(pair):
     a,b=pair
-    url=upload(a)
+    url=add_video(a)
     example=dict(at=1215,kind='example',link='revision')
     examples=[example,dict(example,link='layout')]
     item=empty(state='coded',labels=['revision','layout'],findings=examples)
@@ -193,7 +209,7 @@ def test_representative_tag_and_legacy_target(pair):
 
 def test_none_and_uncertain_exports(pair):
     a,_=pair
-    url=upload(a)
+    url=add_video(a)
     row=empty(state='uncertain',labels=['layout'],findings=[dict(at=16200,kind='example',link='layout')])
     assert a.put(url+'/mark/0',json=empty()).status_code==200
     assert a.put(url+'/mark/1',json=row).status_code==200
@@ -210,7 +226,8 @@ def test_none_and_uncertain_exports(pair):
 def add_planned(c,code,delta=0,tag=b'local'):
     from plan import PLAN
     params=dict(title='Test source',duration=PLAN[code]['duration']+delta)
-    return c.post('/api/plan/'+code,params=params,content=b'0000ftyp'+code.encode()+tag+bytes(64))
+    params['token']=select_video(c,code+'.mp4',b'0000ftyp'+code.encode()+tag+bytes(64))
+    return c.post('/api/plan/'+code,params=params)
 
 
 def test_full_cut_list_and_rounds(tmp_path):
@@ -221,7 +238,7 @@ def test_full_cut_list_and_rounds(tmp_path):
         assert add_planned(c,key,475).status_code==200
     assert add_planned(c,'07').status_code==409
     videos=c.get('/api/home').json()['videos']
-    assert len(videos)==36 and len(list((tmp_path/'media').iterdir()))==12
+    assert len(videos)==36 and not any((tmp_path/'media').iterdir())
     for key in PLAN:
         before,centre,after=sorted([v for v in videos if v['plan']['code']==key],key=lambda v:v['start'])
         assert before['start']==0 and before['end']==centre['start']
@@ -276,3 +293,76 @@ def test_set_review(tmp_path):
     for i in range(4):
         assert b.put(f'/api/videos/{before_id}/mark/{i}',json=empty()).status_code==200
     assert send(a,b.get('/api/library/export?ids='+before_id)).status_code==200
+
+
+def test_selection_is_local_and_scoped(tmp_path):
+    a=client(tmp_path/'db','A')
+    folder=tmp_path/'sources'
+    inner=folder/'子目录'
+    inner.mkdir(parents=True)
+    content=b'0000ftyp'+bytes(96)
+    source=inner/'07 example.MP4'
+    source.write_bytes(content)
+    outside=tmp_path/'outside.mp4'
+    outside.write_bytes(content)
+    (folder/'alias.mp4').symlink_to(outside)
+    (folder/'secret.txt').write_bytes(content)
+    (folder/'bad.mp4').write_bytes(bytes(100))
+    (folder/'__MACOSX').mkdir()
+    (folder/'__MACOSX'/'test.mp4').write_bytes(content)
+    assert pick(a,None,'folder') is None
+    with patch('backend.choose_path') as dialog:
+        assert a.post('/api/pick/file',headers={'Origin':'https://example.org'}).status_code==403
+        dialog.assert_not_called()
+    result=pick(a,folder,'folder')
+    assert str(tmp_path) not in json.dumps(result)
+    assert [f['name'] for f in result['files']]==[source.name]
+    token=result['files'][0]['token']
+    assert a.get('/media/preview/'+token,headers={'Range':'bytes=0-7'}).content==content[:8]
+    assert a.get('/media/preview/not-a-token').status_code==404
+    params=dict(duration=1000,title='test',source='',version=1,start=0,end=1000,step=15000)
+    assert a.post('/api/videos',params=dict(params,token=str(source))).status_code==404
+    assert a.post('/api/videos',params=dict(params,token=token),headers={'X-Coder-ID':'B'}).status_code==404
+    source.write_bytes(content+b'changed')
+    assert a.post('/api/videos',params=dict(params,token=token)).status_code==404
+    assert not any((a.data_dir/'media').iterdir())
+
+
+def test_relink_after_restart_preserves_annotations(tmp_path):
+    a=client(tmp_path,'A')
+    url=complete(a)
+    media='/media/'+url.split('/')[-1]
+    snapshot=a.get(url).json()
+    original=tmp_path/'test.mp4'
+    renewed=client(tmp_path,'A')
+    assert renewed.get(media).content==original.read_bytes()
+    assert str(tmp_path) not in renewed.get('/api/home').text
+    with ZipFile(io.BytesIO(renewed.get(url+'/export').content)) as archive:
+        for entry in archive.namelist():
+            assert str(tmp_path).encode() not in archive.read(entry)
+    moved=original.rename(tmp_path/'new.mp4')
+    original.write_bytes(moved.read_bytes()+b'other')
+    assert renewed.get(media).status_code==404
+    assert renewed.get('/api/home').json()['videos'][0]['missing']
+    endpoint=media.replace('/media/','/api/relink/')
+    def relink(path):
+        return renewed.post(endpoint,params={'token':pick(renewed,path)['files'][0]['token']})
+    assert relink(original).status_code==400
+    assert renewed.get(media).status_code==404
+    assert relink(moved).status_code==200
+    assert renewed.get(media).content==moved.read_bytes()
+    assert renewed.get(url).json()==snapshot
+    assert not renewed.get('/api/home').json()['videos'][0]['missing']
+    assert not any((tmp_path/'media').iterdir())
+
+
+def test_legacy_media_still_plays(tmp_path):
+    a=client(tmp_path,'A')
+    url=complete(a)
+    v=a.get(url).json()
+    old=(tmp_path/'test.mp4').rename(tmp_path/'media'/v['file'])
+    with sqlite3.connect(tmp_path/'coding.sqlite3') as con:
+        con.execute('DROP TABLE local_media')
+    renewed=client(tmp_path,'A')
+    assert renewed.get('/media/'+v['id']).content==old.read_bytes()
+    assert renewed.get(url).json()==v

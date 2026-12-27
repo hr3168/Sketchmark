@@ -70,9 +70,9 @@ button.primary kbd{color:#fff;background:#ffffff20;border-color:#ffffff38}
 .drop{width:100%;flex-direction:column;border:1.5px dashed #b2bee9;background:#fdfdff;min-height:292px;white-space:normal;color:#687187;font-weight:400;font-size:14px;gap:9px}
 .drop strong{color:var(--ink);font-weight:600;font-size:19px;letter-spacing:-.02em}
 .drop small{font-size:12px;margin-top:12px;color:#818a9f}
-.cloud{width:68px;height:68px;display:grid;place-items:center;color:var(--blue);background:var(--light);border-radius:20px;margin-bottom:12px;transform:rotate(-6deg)}
-.cloud svg{transform:rotate(6deg)}
-.drop:hover:not(:disabled),.drop.over{border-color:#6475e4;background:#f1f4ff}
+.folder-icon{width:68px;height:68px;display:grid;place-items:center;color:var(--blue);background:var(--light);border-radius:20px;margin-bottom:12px;transform:rotate(-6deg)}
+.folder-icon svg{transform:rotate(6deg)}
+.drop:hover:not(:disabled){border-color:#6475e4;background:#f1f4ff}
 .guide{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;margin-top:40px;border-top:1px solid #dce0e9;padding-top:28px}
 .guide b{display:inline-block;font-size:12px;color:var(--blue);padding:3px 7px;background:#e8ecfe;margin-right:10px;border-radius:5px}
 .guide p{color:var(--muted);line-height:1.6;font-size:13px;margin-top:9px}

@@ -17,7 +17,6 @@ export function parseTime(s){
   return Math.round(1000*parts.reduce((a,n)=>a*60+Number(n),0))
 }
 const paths={
-  upload:'M12 15V3m-5 5 5-5 5 5M4 14v5q0 2 2 2h12q2 0 2-2v-5',
   download:'M12 3v12m-5-5 5 5 5-5M4 16v3q0 2 2 2h12q2 0 2-2v-3',
   book:'M12 6Q8 3 2 5v15q6-2 10 1 4-3 10-1V5q-6-2-10 1v15',
   film:'M3 4h18v16H3zM7 4v16M17 4v16M3 9h4m-4 6h4M17 9h4m-4 6h4',
@@ -43,7 +42,7 @@ const paths={
   note:'M5 3h14v14l-4 4H5zm3 5h8m-8 4h6m0 9v-5h5',
   refresh:'M3 11a9 9 0 0 1 16-5l2 3m0-6v6h-6m6 4a9 9 0 0 1-16 5l-2-3m0 6v-6h6',
   layers:'m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5',
-  cloud:'M7 18H6a5 5 0 0 1-1-10 7 7 0 0 1 13-1 5.5 5.5 0 0 1 0 11h-1m-5 3V11m-4 4 4-4 4 4'
+  folder:'M3 19V5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v3M3 19l3-8h16l-3 9H4z'
 }
 export const icon=(name,size=17)=>`<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="${name==='play'?'currentColor':'none'}" stroke="currentColor" stroke-width="${name==='pause'?3:1.8}" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[name]}"/></svg>`
 export const btn=(id,i,label,css='ghost')=>`<button type="button" id="${id}" title="${h(label)}" aria-label="${h(label)}" class="${css}">${icon(i)}</button>`
@@ -97,7 +96,7 @@ export function codebook(book,allowEdit=false){
 function editor(book){
   const codes=structuredClone(book.codes)
   modal(t('修订手册','Revise book')+' · v'+(book.version+1),`<div class="scroll">
-    <div class="tip">${t('新版用于新上传的视频和还没有标注的计划片段。已开始的片段保留原版本。','Applies to future uploads and untouched planned clips. Clips already started keep their version.')}</div>
+    <div class="tip">${t('新版用于新添加的视频和还没有标注的计划片段。已开始的片段保留原版本。','Applies to new videos and untouched planned clips. Clips already started keep their version.')}</div>
     <div id="fields"></div><button id="addCode">${icon('plus')}${t('添加行为','Add behaviour')}</button>
     </div><footer><span id="error"></span><button class="primary" id="saveBook">${t('发布新版本','Publish version')}</button></footer>`,true)
   const add=c=>{

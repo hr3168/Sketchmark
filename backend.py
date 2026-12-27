@@ -10,8 +10,8 @@ import hashlib
 import re
 import unicodedata
 from urllib.parse import unquote
-import shutil
 import sqlite3
+import subprocess
 import threading
 import webbrowser
 import zipfile
@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 from uuid import uuid4
 
+from local_media import Selections, Source, choose_path
 from plan import PLAN, TOLERANCE, STEP, cuts, verify_link
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
@@ -32,7 +33,6 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.concurrency import run_in_threadpool
 
 ROOT = Path(__file__).resolve().parent
-MAX_UPLOAD = 16 * 1024**3
 MAX_PACKAGE = 64 * 1024**2
 
 
@@ -119,6 +119,7 @@ def create_app(data: Path):
     (data/'media').mkdir(exist_ok=True)
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
+    selections = Selections()
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost', 'testserver'])
 
     @contextmanager
@@ -139,6 +140,8 @@ def create_app(data: Path):
             duration INT, start INT, end INT, step INT, n INT, version INT, created TEXT, owner TEXT);
         CREATE TABLE IF NOT EXISTS marks(video TEXT, role TEXT, idx INT, body TEXT, done INT, rev INT,
             updated TEXT, PRIMARY KEY(video,role,idx));
+        CREATE TABLE IF NOT EXISTS local_media(file TEXT PRIMARY KEY, path TEXT NOT NULL,
+            size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS media_hashes(video TEXT PRIMARY KEY, digest TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS plan_links(video TEXT PRIMARY KEY, code TEXT, part INT, metadata TEXT,
             UNIQUE(code,part));
@@ -147,7 +150,7 @@ def create_app(data: Path):
             updated TEXT, PRIMARY KEY(video,idx,rev));
         """)
         con.execute('INSERT OR IGNORE INTO books VALUES(1,?,?)', ((ROOT/'codebook.json').read_text(encoding='utf-8'), now()))
-        # Earlier releases seeded a reserved ID. User uploads always use UUIDs.
+        # Earlier releases seeded a reserved ID. User videos always use UUIDs.
         con.execute("DELETE FROM videos WHERE id='practice'")
 
         # Older local libraries have random video IDs but no fingerprints.
@@ -172,13 +175,24 @@ def create_app(data: Path):
         check(row, 'Unknown codebook', 404)
         return dict(version=row['version'], codes=json.loads(row['codes']))
 
+    def media_path(con, key):
+        row = con.execute('SELECT path,size,mtime_ns FROM local_media WHERE file=?', (key,)).fetchone()
+        if row:
+            source = Source(Path(row['path']), row['size'], row['mtime_ns'])
+            return source.path if source.available() else None
+        # Retain compatibility with media saved by older releases.
+        original = data/'media'/key
+        return original if original.is_file() else None
+
     def details(con, vid, role, history=False):
         if vid.startswith('r_'):
             row = con.execute('SELECT snapshot FROM reviews WHERE id=? AND owner=?', (vid, role)).fetchone()
             check(row, 'Unknown review', 404)
             v = json.loads(row[0])
-            match = con.execute('SELECT video FROM media_hashes WHERE digest=? LIMIT 1', (v['digest'],)).fetchone()
-            v.update(id=vid, review=True, media=match[0] if match else None, decisions={})
+            matches = con.execute('SELECT id,file FROM videos JOIN media_hashes ON id=video WHERE digest=?',
+                                  (v['digest'],))
+            match = next((r['id'] for r in matches if media_path(con, r['file'])), None)
+            v.update(id=vid, review=True, media=match, decisions={})
             log = []
             for row in con.execute('SELECT * FROM decisions WHERE video=? ORDER BY idx,rev', (vid,)):
                 entry = dict(json.loads(row['body']), rev=row['rev'], by=row['role'], updated=row['updated'])
@@ -220,6 +234,7 @@ def create_app(data: Path):
             links = {r['video']:json.loads(r['metadata']) for r in con.execute('SELECT * FROM plan_links')}
             for row in con.execute("SELECT * FROM videos ORDER BY rowid DESC"):
                 v = dict(row)
+                v['missing'] = media_path(con, v['file']) is None
                 if v['id'] in links:
                     v['plan'] = links[v['id']]
                 v['complete'] = con.execute('SELECT count(*) FROM marks WHERE video=? AND role=? AND done=1',
@@ -250,88 +265,107 @@ def create_app(data: Path):
                            AND NOT EXISTS(SELECT 1 FROM marks WHERE video=videos.id)""",(item.version+1,))
             return book(con)
 
+    @app.post('/api/pick/{kind}')
+    def pick(kind: Literal['file','folder'], request: Request, role=Depends(coder)):
+        origin = request.headers.get('origin')
+        check(not origin or origin == f"{request.url.scheme}://{request.headers['host']}", 'Invalid origin', 403)
+        check(selections.dialog.acquire(blocking=False), '请先关闭选择窗口。 / Close the open picker first.', 423)
+        try:
+            try:
+                path = choose_path(kind)
+            except (OSError, subprocess.SubprocessError, ValueError) as exc:
+                raise HTTPException(503, '无法打开本机选择框，请检查桌面环境。 / Cannot open local picker. See README.') from exc
+            if path is None:
+                return None
+            try:
+                return selections.scan(path, kind, role)
+            except (OSError, RuntimeError) as exc:
+                raise HTTPException(400, '无法读取，请检查文件权限。 / Check file permissions.') from exc
+        finally:
+            selections.dialog.release()
+
+    def playback(file):
+        check(file, 'Missing media file', 404)
+        return FileResponse(file, media_type='video/webm' if file.suffix.lower() == '.webm' else 'video/mp4')
+
+    @app.get('/media/preview/{token}')
+    def preview(token: str):
+        return playback(selections.get(token).path)
+
     @app.get('/media/{vid}')
     def stream(vid: str):
         with db() as con:
+            return playback(media_path(con, video(con, vid)['file']))
+
+    def identify(token, role):
+        source = selections.get(token, role)
+        try:
+            with source.path.open('rb') as fp:
+                digest = hashlib.file_digest(fp, 'sha256').hexdigest()
+        except OSError as exc:
+            raise HTTPException(400, '无法读取原片。 / Cannot read source.') from exc
+        check(source.available(), '原片已更改，请重新选择。 / Source changed. Select it again.')
+        return source, digest
+
+    def save_location(con, key, source):
+        con.execute('INSERT OR REPLACE INTO local_media VALUES(?,?,?,?)',
+                    (key,str(source.path),source.size,source.mtime_ns))
+
+    @app.post('/api/relink/{vid}')
+    def relink(vid: str, token: str, role=Depends(coder)):
+        original, digest = identify(token, role)
+        with db(True) as con:
             v = video(con, vid)
-        file = data/'media'/v['file']
-        check(file.is_file(), 'Missing media file', 404)
-        return FileResponse(file, media_type='video/webm' if file.suffix == '.webm' else 'video/mp4')
+            match = con.execute('SELECT digest FROM media_hashes WHERE video=?', (vid,)).fetchone()
+            check(match and match[0] == digest, '与原片不一致，请选择同一文件。 / Select the same original video.')
+            save_location(con, v['file'], original)
+        return dict(id=vid)
 
     @app.post('/api/videos')
-    async def upload(request: Request, title: str, source: str, duration: int, start: int, end: int,
-                     step: int, version: int, role=Depends(coder)):
+    def add_video(token: str, title: str, source: str, duration: int, start: int, end: int,
+                  step: int, version: int, role=Depends(coder)):
         check(0 < len(title.strip()) <= 140 and len(source) <= 500, 'Invalid video title or source')
         check(0 <= start < end <= duration <= 86400000 and step in (5000, 10000, 15000, 20000, 30000, 60000),
               'Invalid time range')
-        return await receive(request, title, duration, version, role, [(start,end,step,source,None)])
+        return link_video(token, title, duration, version, role, [(start,end,step,source,None)])
 
     @app.post('/api/plan/{code}')
-    async def import_plan(code: str, request: Request, duration: int, title: str, role=Depends(coder)):
+    def import_plan(code: str, token: str, duration: int, title: str, role=Depends(coder)):
         check(code in PLAN and 0 < len(title.strip()) <= 112,'Invalid plan or title')
         try:
             segments = [(c['start'],c['end'],STEP,code,c) for c in cuts(code,duration)]
         except ValueError as exc:
             raise HTTPException(400,str(exc)) from exc
-        with db() as con:
-            check(not con.execute('SELECT 1 FROM plan_links WHERE code=?',(code,)).fetchone(),
-                  '该编号已添加。 / Already imported.',409)
-        return await receive(request, title, duration, None, role, segments)
+        return link_video(token, title, duration, None, role, segments)
 
-    async def receive(request, title, duration, version, role, segments):
-        size = int(request.headers.get('content-length', 0))
-        check(12 <= size <= MAX_UPLOAD, 'File too large or empty', 413)
-        check(shutil.disk_usage(data).free > size + 100_000_000, 'Insufficient space', 507)
-        vid = uuid4().hex
-        temp = data/'media'/(vid+'.part')
-        dest = None
-        fingerprint = hashlib.sha256()
-        try:
-            with temp.open('xb') as fp:
-                written = 0
-                async for chunk in request.stream():
-                    written += len(chunk)
-                    fingerprint.update(chunk)
-                    check(written <= size, 'Unexpected size')
-                    await run_in_threadpool(fp.write, chunk)
-            check(written == size, 'Incomplete upload')
-            with temp.open('rb') as fp:
-                head = fp.read(24)
-            ext = '.webm' if head[:4] == bytes.fromhex('1a45dfa3') else '.mp4'
-            check(ext == '.webm' or head[4:8] in (b'ftyp', b'moov', b'wide', b'mdat', b'free'),
-                  'Use a browser-compatible MP4, MOV or WebM')
-            dest = temp.with_suffix(ext)
-            ids = []
-            with db(True) as con:
-                version = book(con,version)['version']
-                digest = fingerprint.hexdigest()
-                if segments[0][-1]:
-                    code = segments[0][-1]['code']
-                    check(not con.execute('SELECT 1 FROM plan_links WHERE code=?',(code,)).fetchone(),
-                          '该编号已添加。 / Already imported.',409)
-                    check(not con.execute("""SELECT 1 FROM plan_links p JOIN media_hashes m ON m.video=p.video
-                                              WHERE m.digest=?""",(digest,)).fetchone(),
-                          '同一文件已对应另一编号。 / This file is already assigned to a different ID.')
-                temp.rename(dest)
-                for start,end,step,source,link in segments:
-                    key = vid if not ids else uuid4().hex
-                    name = title.strip()
-                    if link:
-                        part = f" {link['part']}/2" if link['part'] else ''
-                        name = f"{link['subset']}{part} · {link['code']}  {name}"
-                        con.execute('INSERT INTO plan_links VALUES(?,?,?,?)',
-                                    (key,link['code'],link['part'],dump(link)))
-                    n = (end-start+step-1)//step
-                    con.execute('INSERT INTO media_hashes VALUES(?,?)', (key,digest))
-                    con.execute('INSERT INTO videos VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
-                                (key,name,source.strip(),dest.name,duration,start,end,step,n,version,now(),role))
-                    ids.append(key)
-            return dict(id=vid,ids=ids)
-        except BaseException:
-            temp.unlink(missing_ok=True)
-            if dest:
-                dest.unlink(missing_ok=True)
-            raise
+    def link_video(token, title, duration, version, role, segments):
+        original, digest = identify(token, role)
+        file_key = uuid4().hex
+        ids = []
+        with db(True) as con:
+            version = book(con,version)['version']
+            if segments[0][-1]:
+                code = segments[0][-1]['code']
+                check(not con.execute('SELECT 1 FROM plan_links WHERE code=?',(code,)).fetchone(),
+                      '该编号已添加。 / Already imported.',409)
+                check(not con.execute("""SELECT 1 FROM plan_links p JOIN media_hashes m ON m.video=p.video
+                                          WHERE m.digest=?""",(digest,)).fetchone(),
+                      '同一文件已对应另一编号。 / This file is already assigned to a different ID.')
+            save_location(con, file_key, original)
+            for start,end,step,source,link in segments:
+                key = uuid4().hex
+                name = title.strip()
+                if link:
+                    part = f" {link['part']}/2" if link['part'] else ''
+                    name = f"{link['subset']}{part} · {link['code']}  {name}"
+                    con.execute('INSERT INTO plan_links VALUES(?,?,?,?)',
+                                (key,link['code'],link['part'],dump(link)))
+                n = (end-start+step-1)//step
+                con.execute('INSERT INTO media_hashes VALUES(?,?)', (key,digest))
+                con.execute('INSERT INTO videos VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+                            (key,name,source.strip(),file_key,duration,start,end,step,n,version,now(),role))
+                ids.append(key)
+        return dict(id=ids[0],ids=ids)
 
     @app.get('/api/videos/{vid}')
     def get(vid: str, role=Depends(coder)):

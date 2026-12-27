@@ -1,5 +1,5 @@
 import {$,$$,main,user,t,zh,api,icon,btn,h,fmt,parseTime,modal,dialog,error,codebook,shortcuts,toast} from './ui.js'
-import {groupView,folderButton,folderImport,selectSet} from './sets.js'
+import {groupView,folderButton,folderImport,selectSet,pick} from './sets.js'
 import {studio,kinds,outcomes} from './studio.js'
 
 if(location.hash)history.replaceState(null,'',location.pathname)
@@ -67,6 +67,7 @@ async function go(id,at=null){
   await start()
 }
 function action(v){
+  if(v.missing)return t('重新关联','Relink')
   if(v.review)return t('打开复核','Review')
   if(v.complete===v.n)return t('已完成','Completed')
   return v.complete?t('继续标注','Resume'):t('开始标注','Start coding')
@@ -81,7 +82,7 @@ function drawLibrary(){
     <h1>${t('视频库','Video library')}</h1>
     <div class="row libraryActions">
     <button id="import">${icon('layers')}${t('导入复核','Import for review')}</button>
-    <button id="upload">${icon('plus')}${t('添加视频','Add video')}</button>${folderButton()}</div></div>
+    <button id="addVideo">${icon('plus')}${t('添加视频','Add video')}</button>${folderButton()}</div></div>
     <div class="row tools sections">
       <div class="row tabs"><button class="ghost ${reviewTab?'':'here'}" id="localTab">${t('我的标注','My coding')} · ${library.length}</button>
       <button class="ghost ${reviewTab?'here':''}" id="reviewTab">${t('复核','Reviews')} · ${reviews.length}</button></div>
@@ -94,37 +95,43 @@ function drawLibrary(){
       <select id="filter"><option value="all">${t('全部状态','All statuses')}</option><option value="todo">${t('未完成','Unfinished')}</option><option value="done">${t('已完成','Completed')}</option></select></div>
       <div id="items"></div>`:
       reviewTab?`<button class="drop" id="emptyImport">${icon('layers',30)}${t('选择一份或两份标注 ZIP','Select one or two coding ZIPs')}</button>`:
-      `<button id="drop" class="drop"><span class="cloud">${icon('cloud',34)}</span>
+      `<button id="drop" class="drop"><span class="folder-icon">${icon('folder',34)}</span>
      <strong>${t('选择下载好的视频文件夹','Select your video folder')}</strong>
      <span>${t('按文件名中的编号匹配，自动定位标注片段','Match numbered files and open each assigned clip automatically')}</span>
      <small>MP4 · MOV · WebM &nbsp; / &nbsp; 15s</small></button>`}
-    <input hidden type="file" id="directory" webkitdirectory multiple>
-    <input hidden type="file" id="multi" multiple accept=".mp4,.mov,.m4v,.webm">
-    <input hidden type="file" accept=".mp4,.m4v,.mov,.webm,video/mp4,video/webm,video/quicktime" id="file">
     <input hidden type="file" accept=".zip,application/zip" multiple id="packages">`
   view.bind(drawLibrary)
-  const folder=$('#directory'), multi=$('#multi')
   const match=files=>folderImport(files,library,async added=>{
     reviewTab=false
     selectSet(false,view.name==='Remain'||added.includes(view.name)?view.name:added.includes('Subset A')?'Subset A':'Subset B')
     await go('')
-    toast(t(`已添加 ${added.length} 个视频，共 ${added.length*3} 个片段`,`Added ${added.length} videos, ${added.length*3} clips`))
+    toast(t(`已关联 ${added.length} 个视频，共 ${added.length*3} 个片段`,`Linked ${added.length} videos, ${added.length*3} clips`))
   })
-  $('#folder').onclick=()=>('webkitdirectory' in folder?folder:multi).click()
-  folder.onchange=multi.onchange=e=>{
-    const files=Array.from(e.target.files);e.target.value=''
-    if(files.length)match(files)
+  $('#folder').onclick=async e=>{
+    const selection=await pick('folder',e.currentTarget)
+    if(selection)match(selection)
   }
   function list(){
     const term=$('#search').value.trim().toLowerCase(),flt=$('#filter').value
     const vs=items.filter(v=>(v.title+' '+v.source).toLowerCase().includes(term)&&
       (flt==='all'||flt===(v.complete===v.n?'done':'todo')))
     $('#items').innerHTML=vs.map(v=>`<button class="vrow" data-video="${v.id}">
-      ${v.review&&!v.media?`<small>${t('未关联视频','No media')}</small>`:`<video muted preload="metadata" playsinline src="/media/${v.media||v.id}#t=${v.start/1000+0.05}"></video>`}
+      ${v.missing||v.review&&!v.media?`<small>${t('未关联视频','No media')}</small>`:`<video muted preload="metadata" playsinline src="/media/${v.media||v.id}#t=${v.start/1000+0.05}"></video>`}
       <div class="vname"><strong>${h(v.title)}</strong><small>${v.plan?.coder?h(v.plan.coder)+' · ':''}${v.review?h(v.coders.join(' / '))+' · ':''}${fmt(v.start)} – ${fmt(v.end,true)} · ${v.step/1000}s · v${v.version}</small></div>
       <div class="vprogress"><small>${v.review?t('已复核','Reviewed'):t('我的进度','My progress')} &nbsp; ${v.complete} / ${v.n}</small><progress value="${v.complete}" max="${v.n}"></progress></div>
       <span class="blue">${action(v)} ${icon('right')}</span></button>`).join('')||`<p class="sub">${t('没有匹配项','No matches')}</p>`
-    $$('[data-video]').forEach(b=>b.onclick=()=>go(b.dataset.video))
+    $$('[data-video]').forEach(b=>b.onclick=async()=>{
+      const v=vs.find(item=>item.id===b.dataset.video)
+      if(!v.missing)return go(v.id)
+      const selection=await pick('file',b)
+      if(!selection)return
+      b.disabled=true
+      try{
+        await api('relink/'+v.id+'?token='+selection.files[0].token,{},'POST')
+        await go(v.id)
+      }catch(err){toast(err.message)}
+      finally{b.disabled=false}
+    })
   }
   if(items.length){
     $('#discover').onclick=()=>discoveries(view.query)
@@ -143,8 +150,10 @@ function drawLibrary(){
     $('#search').oninput=$('#filter').onchange=list;list()}
   $('#localTab').onclick=()=>{reviewTab=false;go('')}
   $('#reviewTab').onclick=()=>{reviewTab=true;go('')}
-  $('#file').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)upload(f)}
-  $('#upload').onclick=()=>$('#file').click()
+  $('#addVideo').onclick=async e=>{
+    const selection=await pick('file',e.currentTarget)
+    if(selection)addVideo(selection.files[0])
+  }
   if($('#drop'))$('#drop').onclick=$('#folder').onclick
   $('#import').onclick=()=>$('#packages').click()
   if($('#emptyImport'))$('#emptyImport').onclick=$('#import').onclick
@@ -167,18 +176,13 @@ function drawLibrary(){
     finally{b.disabled=false}
   }
 }
-document.ondragover=e=>{e.preventDefault();$('#drop')?.classList.add('over')}
-document.ondragleave=()=>$('#drop')?.classList.remove('over')
+document.ondragover=e=>e.preventDefault()
 document.ondrop=e=>{
-  e.preventDefault();$('#drop')?.classList.remove('over')
-  if(!active&&user.role&&!dialog.open&&e.dataTransfer.files[0]){
-    if(e.dataTransfer.files.length>1){$('#multi').files=e.dataTransfer.files;$('#multi').dispatchEvent(new Event('change'))}
-    else upload(e.dataTransfer.files[0])
-  }
+  e.preventDefault()
+  if(!active&&user.role&&!dialog.open)toast(t('请点「选择文件夹」或「添加视频」直接读取原片。','Use Select folder or Add video to link the original.'))
 }
-function upload(file){
-  const url=URL.createObjectURL(file)
-  modal(t('添加本地视频','Add local video'),`<form id="uploadForm"><div class="scroll">
+function addVideo(file){
+  modal(t('添加本地视频','Add local video'),`<form id="videoForm"><div class="scroll">
     <video id="preview" muted controls playsinline></video>
     <label>${t('视频名称','Video title')}<input required maxlength="140" id="name" value="${h(file.name.replace(/\.[^.]+$/,''))}"></label>
     <label>${t('来源 / 创作者（可选）','Source / creator (optional)')}<input maxlength="500" id="source"></label>
@@ -187,56 +191,44 @@ function upload(file){
     <label>${t('片段终点','End')}<input id="to" required></label>
     <label>${t('时间窗','Window')}<select id="step">${[5,10,15,20,30,60].map(n=>`<option ${n===15?'selected':''} value="${n*1000}">${n} s</option>`).join('')}</select></label></div>
     <div class="row"><button type="button" class="ghost blue" id="setFrom">${t('当前为起点','Set start here')}</button><button type="button" class="ghost blue" id="setTo">${t('当前为终点','Set end here')}</button></div>
-    <p class="sub" id="summary"></p><progress hidden max="100" id="sent"></progress><button hidden id="cancelUpload" type="button" class="ghost danger">${t('取消上传','Cancel upload')}</button>
+    <p class="sub" id="summary"></p>
     <div id="error"></div></div><footer><small>${t('编码手册','Codebook')} v${user.book.version} · ${(file.size/1048576).toFixed(1)} MB</small>
-    <button class="primary" disabled id="send">${icon('upload')}${t('添加并标注','Add & code')}</button></footer></form>`)
-  const p=$('#preview'), form=$('#uploadForm')
+    <button class="primary" disabled id="send">${icon('plus')}${t('添加并标注','Add & code')}</button></footer></form>`)
+  const p=$('#preview'), form=$('#videoForm')
   let pending=false
-  const params=()=>({title:$('#name').value,source:$('#source').value,duration:Math.round(p.duration*1000),
+  const params=()=>({token:file.token,title:$('#name').value,source:$('#source').value,duration:Math.round(p.duration*1000),
     start:parseTime($('#from').value),end:parseTime($('#to').value),step:+$('#step').value,version:user.book.version})
   function update(){
     const {start,end,duration,step}=params()
-    const valid=start>=0&&end>start&&end<=duration&&duration<=86400000&&file.size<=16*1024**3
+    const valid=start>=0&&end>start&&end<=duration&&duration<=86400000
     $('#send').disabled=!valid||pending
-    $('#summary').textContent=valid?t(`共 ${Math.ceil((end-start)/step)} 窗 · 按原视频时码记录，末窗保留实际长度。`,`${Math.ceil((end-start)/step)} windows · Original timecodes, including the short final window.`):t('检查起止时间和大小（最多 16 GB / 24 小时）','Check the range and file size (16 GB / 24h max)')
+    $('#summary').textContent=valid?t(`共 ${Math.ceil((end-start)/step)} 窗 · 按原视频时码记录，末窗保留实际长度。`,`${Math.ceil((end-start)/step)} windows · Original timecodes, including the short final window.`):t('检查起止时间（最长 24 小时）','Check the time range (24h max)')
   }
   p.onloadedmetadata=()=>{
     if(!Number.isFinite(p.duration)||!p.videoWidth)return p.onerror()
     $('#to').value=fmt(p.duration*1000,true);update()
   }
   p.onerror=()=>{$('#send').disabled=true;error(t('浏览器无法播放此文件，请使用 H.264 MP4。','Cannot play this file. Try an H.264 MP4.'))}
-  p.src=url
+  p.src='/media/preview/'+file.token
   form.oninput=update
   for(const name of ['From','To'])$('#set'+name).onclick=()=>{$('#'+name.toLowerCase()).value=fmt(p.currentTime*1000,true);update()}
-  dialog.onclose=()=>{p.pause();URL.revokeObjectURL(url)}
-  form.onsubmit=e=>{
+  dialog.onclose=()=>{p.onloadedmetadata=p.onerror=null;p.pause();p.removeAttribute('src');p.load()}
+  form.onsubmit=async e=>{
     e.preventDefault()
     if(pending)return
-    const req=new XMLHttpRequest()
-    req.open('POST','/api/videos?'+new URLSearchParams(params()))
-    req.setRequestHeader('X-Coder-ID',encodeURIComponent(user.role))
-    req.upload.onprogress=e=>{$('#sent').value=100*e.loaded/file.size}
-    const finish=()=>{
-      pending=false;$('#cancelUpload').hidden=true;form.querySelectorAll('input,select,button').forEach(b=>b.disabled=false)
-      $('#close').disabled=false;dialog.oncancel=null;$('#sent').hidden=true
-      window.removeEventListener('beforeunload',warn)
-      update()
-    }
-    req.onload=()=>{
-      finish()
-      if(req.status===200){selectSet(false);dialog.close();go(JSON.parse(req.responseText).id)}
-      else error(t('上传失败，请检查格式、大小和磁盘空间。','Upload failed. Check format, size and disk space.')+' '+req.status)
-    }
-    req.onerror=()=>{finish();error(t('连接中断，请重试','Connection lost, try again'))}
-    const warn=e=>{e.preventDefault();e.returnValue=''}
-    window.addEventListener('beforeunload',warn)
-    p.pause();error('');$('#sent').hidden=false
-    pending=true;form.querySelectorAll('input,select,button').forEach(b=>b.disabled=true)
+    const query=new URLSearchParams(params())
+    pending=true;p.pause();error('')
+    form.querySelectorAll('input,select,button').forEach(b=>b.disabled=true)
     $('#close').disabled=true;dialog.oncancel=e=>e.preventDefault()
-    req.onabort=()=>{finish();error(t('已取消','Cancelled'))}
-    const cancel=$('#cancelUpload')
-    cancel.hidden=false;cancel.disabled=false;cancel.onclick=()=>req.abort()
-    req.send(file)
+    $('#summary').textContent=t('正在核对原片…','Checking original…')
+    try{
+      const result=await api('videos?'+query,{},'POST')
+      selectSet(false);dialog.close();go(result.id)
+    }catch(err){
+      pending=false;$('#close').disabled=false;dialog.oncancel=null
+      form.querySelectorAll('input,select,button').forEach(b=>b.disabled=false)
+      update();error(err.message)
+    }
   }
 }
 document.addEventListener('bookUpdated',()=>{if(!active)go('')})

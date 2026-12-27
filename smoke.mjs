@@ -1,6 +1,6 @@
 // Run against a disposable test service only. See README.md.
 import {createRequire} from 'node:module'
-import {mkdtempSync} from 'node:fs'
+import {mkdtempSync,readdirSync,renameSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 const {chromium}=createRequire(import.meta.url)('playwright')
@@ -26,7 +26,13 @@ with av.open(sys.argv[1], 'w') as out:
 const servers=[]
 async function serve(port){
  const origin='http://127.0.0.1:'+port
- const server=spawn(process.env.PYTHON_BIN||'python3',['backend.py','--port',String(port),'--data',join(data,String(port))],{stdio:['ignore','ignore','inherit']})
+ const server=spawn(process.env.PYTHON_BIN||'python3',['-c',`
+import sys, backend
+from pathlib import Path
+base=Path(sys.argv[sys.argv.index('--data')+1]).parent
+backend.choose_path=lambda kind: base/('folder' if kind=='folder' else 'test.mp4')
+backend.launch()
+`,'--port',String(port),'--data',join(data,String(port))],{stdio:['ignore','ignore','inherit']})
  servers.push(server)
  for(let i=0;i<40;i++){
    if(server.exitCode!==null)throw Error('Server failed')
@@ -51,15 +57,16 @@ async function open(origin,role){
  if(origin===first)await capture(page,'entry')
  await page.fill('#coder',role)
  await page.keyboard.press('Enter')
- await page.waitForSelector('#upload')
+ await page.waitForSelector('#addVideo')
  return page
 }
 const a=await open(first,'RH01')
 try{
  await capture(a,'home')
+ assert.equal(await a.locator('input[type=file]:not(#packages)').count(),0)
  await a.waitForSelector('#drop')
  assert.equal(await a.locator('[data-video],main video').count(),0)
- await a.setInputFiles('#file',clip)
+ await a.click('#addVideo')
  await a.click('#send:enabled')
  await a.waitForSelector('#player')
  await a.waitForFunction(()=>document.querySelector('#player').readyState>=2)
@@ -109,9 +116,9 @@ try{
  await a.click('#play')
  await a.setViewportSize({width:1440,height:900})
  await a.click('#library')
- await a.setInputFiles('#file',clip)
+ await a.click('#addVideo')
  await a.waitForSelector('#send:enabled')
- await capture(a,'upload')
+ await capture(a,'add-video')
  await a.fill('#name','Sample <video> & Test')
  await a.fill('#from','00:02')
  await a.fill('#to','00:38')
@@ -173,7 +180,7 @@ try{
  await a.click('#allExport')
  await (await outA).saveAs(join(data,'RH01.zip'))
  const b=await open(second,'林2')
- await b.setInputFiles('#file',clip)
+ await b.click('#addVideo')
  await b.waitForSelector('#send:enabled')
  await b.fill('#name','Renamed')
  await b.fill('#from','00:02')
@@ -209,7 +216,7 @@ try{
  await a.click('#export')
  await (await dl).saveAs(join(data,'review.zip'))
  await a.click('#library')
- await a.waitForSelector('#upload')
+ await a.waitForSelector('#addVideo')
  await a.click('#discover')
  await a.selectOption('#kindFilter','pattern')
  await a.locator('[data-find]').first().click()
@@ -227,7 +234,7 @@ try{
  await a.click('#saveBook')
  await a.waitForSelector('dialog',{state:'hidden'})
  await a.click('#lang')
- await a.waitForSelector('#upload')
+ await a.waitForSelector('#addVideo')
  await a.setViewportSize({width:390,height:850})
  await capture(a,'phone')
  const c=await open(third,'reviewer')
@@ -262,7 +269,7 @@ for name in ['09-Short.mp4','19 Copy.mp4','19 Copy (1).mp4','140 unrelated.mp4',
     shutil.copyfile(sys.argv[2],root/name)
 `,folder,clip])
  const d=await open(third,'Coder02')
- await d.setInputFiles('#directory',folder)
+ await d.click('#folder')
  await d.waitForSelector('#applyPlan:enabled')
  await d.waitForFunction(()=>document.querySelectorAll('.match-row input:checked').length===3)
  assert.match(await d.locator('#row-09').innerText(),/片长不符/)
@@ -290,13 +297,26 @@ for name in ['09-Short.mp4','19 Copy.mp4','19 Copy (1).mp4','140 unrelated.mp4',
  await d.locator('.vrow').last().click()
  await d.waitForFunction(()=>Math.abs(document.querySelector('#player')?.currentTime-1080)<.1)
  await d.click('#library')
- await d.setInputFiles('#directory',folder)
+ await d.click('#folder')
  await d.waitForSelector('#applyPlan:enabled')
  assert.match(await d.locator('#row-14').innerText(),/已添加/)
  await d.click('#close')
  await d.reload()
  await d.waitForSelector('#assignee')
  assert.equal(await d.locator('.vrow').count(),2)
+ assert.deepEqual(readdirSync(join(data,'18774','media')),[])
+ await d.click('[data-set="Subset A"]')
+ const original=join(folder,'nested','14  Test — Sample.mp4')
+ renameSync(original,join(folder,'14 Moved.mp4'))
+ await d.reload()
+ await d.getByText('重新关联',{exact:false}).first().waitFor()
+ await d.click('#folder')
+ await d.waitForSelector('#applyPlan:enabled')
+ await d.click('#applyPlan')
+ await d.waitForSelector('dialog',{state:'hidden'})
+ await d.getByText('重新关联',{exact:false}).first().waitFor({state:'hidden'})
+ assert.equal(await d.locator('.vrow').count(),2)
+ await d.click('[data-set="Remain"]')
  await d.setViewportSize({width:390,height:850})
  await capture(d,'remain-phone')
  assert.deepEqual(errors,[])
