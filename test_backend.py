@@ -1,0 +1,172 @@
+import csv
+import io
+import json
+from urllib.parse import quote
+from concurrent.futures import ThreadPoolExecutor
+from zipfile import ZipFile
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend import ROOT, create_app
+
+
+def client(data, coder):
+    app = create_app(data)
+    return TestClient(app, headers={'X-Coder-ID':quote(coder)})
+
+
+@pytest.fixture
+def pair(tmp_path):
+    return client(tmp_path,'A'),client(tmp_path,'B')
+
+
+def upload(a):
+    p=dict(title='Test',source='trial',duration=45000,start=1000,end=17000,step=15000,version=1)
+    r=a.post('/api/videos',params=p,content=(ROOT/'practice.mp4').read_bytes())
+    assert r.status_code==200,r.text
+    return '/api/videos/'+r.json()['id']
+
+
+def empty(**kw):
+    return dict(dict(rev=0,state='none',labels=[],note='',findings=[],done=True),**kw)
+
+
+def readcsv(res,path):
+    z=ZipFile(io.BytesIO(res.content))
+    return list(csv.DictReader(io.StringIO(z.read(path).decode('utf-8-sig'))))
+
+
+def send(c, *exports):
+    return c.post('/api/import', files=[('packages',('test.zip',r.content,'application/zip')) for r in exports])
+
+
+def complete(c):
+    url=upload(c)
+    finding=dict(at=1200,kind='pattern',link='revision',text='before and after')
+    one=empty(labels=['revision'],state='coded',findings=[finding])
+    assert c.put(url+'/mark/0',json=one).status_code==200
+    assert c.put(url+'/mark/0',json=one).status_code==409
+    assert c.get(url+'/export').status_code==400
+    assert c.put(url+'/mark/1',json=empty(state='uncertain',note='=UNSURE')).status_code==200
+    return url
+
+
+def test_separate_computers(tmp_path):
+    a=client(tmp_path/'first','角色甲')
+    b=client(tmp_path/'second','UX-2')
+    c=client(tmp_path/'review','Reviewer_3')
+    first=complete(a)
+    second=upload(b)
+    assert first!=second
+    for i in (0,1):
+        assert b.put(second+'/mark/'+str(i),json=empty()).status_code==200
+    a_zip=a.get('/api/library/export')
+    b_zip=b.get(second+'/export')
+    assert a_zip.status_code==b_zip.status_code==200
+    assert len(readcsv(a_zip,'all_windows.csv'))==2
+    assert b.get('/api/findings').json()==[]
+    assert send(c,a_zip,a_zip).status_code==400
+    assert send(c,a_zip,b_zip).status_code==200
+    v=c.get('/api/home').json()['reviews'][0]
+    assert v['media'] is None and set(v['coders'])=={'角色甲','UX-2'}
+    local_video=upload(c)
+    assert c.get('/api/home').json()['reviews'][0]['media']==local_video.split('/')[-1]
+    assert send(c,a_zip,b_zip).json()['items'][0]['id']==v['id']
+    rid=send(a,b_zip).json()['items'][0]['id']
+    assert len(a.get('/api/home').json()['reviews'])==1
+    assert a.get("/api/findings?reviews=true").json()[0]["window"]==1
+    assert a.get('/api/videos/'+first.split('/')[-1]).json()['marks'].keys()=={'角色甲'}
+    assert set(a.get('/api/videos/'+rid).json()['marks'])=={'角色甲','UX-2'}
+    assert a.put('/api/videos/'+rid+'/mark/0',json=empty()).status_code==404
+    d=dict(rev=0,state='coded',labels=['revision'],outcome='pattern',note='checked')
+    assert a.put(first+'/review/0',json=d).status_code==400
+    endpoint='/api/videos/'+rid+'/review/0'
+    assert a.put(endpoint,json=d).status_code==200
+    assert a.put(endpoint,json=d).status_code==409
+    assert a.put(endpoint,json=dict(d,rev=1,note='rechecked')).status_code==200
+    lib=a.get('/api/library/export?reviews=true')
+    r=readcsv(lib,'all_windows.csv')
+    assert len(r)==4 and sorted(x['revision'] for x in r)==['','0','0','1']
+    assert any(x['note']=="'=UNSURE" and x['end_ms']=='17000' for x in r)
+    assert [x['latest'] for x in readcsv(lib,'all_review.csv')]==['0','1']
+    assert len(readcsv(lib,'all_findings.csv'))==1
+    assert send(c,lib).status_code==400
+    assert not (tmp_path/'first'/'access.json').exists()
+    solo=send(c,a_zip)
+    assert solo.json()['items'][0]['coders']==['角色甲']
+
+
+def test_mismatch_and_identity(tmp_path):
+    a=client(tmp_path/'left','alpha')
+    b=client(tmp_path/'right','beta')
+    complete(a)
+    complete(b)
+    export=a.get('/api/library/export')
+    assert b.post('/api/import',files={'packages':('bad.zip',b'no')}).status_code==400
+    z=ZipFile(io.BytesIO(export.content))
+    raw=json.loads(next(z.read(p) for p in z.namelist() if p.endswith('record.json')))
+    for change in ('step','book','digest'):
+        copy=json.loads(json.dumps(raw))
+        if change=='step':
+            copy['step']=10000
+        elif change=='book':
+            copy['book']['codes'][0]['def']='changed'
+        else:
+            copy['digest']='f'*64
+        out=io.BytesIO()
+        with ZipFile(out,'w') as w:
+            w.writestr('record.json',json.dumps(copy))
+        r=b.post('/api/import',files=[('packages',('one.zip',out.getvalue())),('packages',('two.zip',b.get('/api/library/export').content))])
+        assert r.status_code==400
+    assert b.get('/api/home').json()['reviews']==[]
+    assert client(tmp_path/'left','<>').get('/api/home').status_code==400
+    assert client(tmp_path/'left','alpha').get('/api/home').json()['videos'][0]['complete']==2
+    assert client(tmp_path/'left','other').get('/api/home').json()['videos'][0]['complete']==0
+
+
+def test_invalid_and_version(pair):
+    a,b=pair
+    url=upload(a)
+    book=a.get(url).json()['book']
+    book['codes'].pop()
+    assert a.put('/api/book',json=book).json()['version']==2
+    assert a.put('/api/book',json=book).status_code==409
+    assert len(b.get(url).json()['book']['codes'])==5
+    for item in (empty(state='coded'),empty(labels=['revision']),empty(state='coded',labels=['not_in_book']),
+                 empty(state='coded',findings=[dict(at=1300,kind='pattern',link='layout',text='unlinked')]),
+                 empty(state='coded',findings=[dict(at=17000,kind='behaviour',link='',text='outside')])):
+        assert a.put(url+'/mark/0',json=item).status_code==400
+    assert a.put(url+'/mark/2',json=empty()).status_code==400
+    assert a.put(url+'/mark/0',json=empty(done=False)).status_code==200
+    assert a.get(url+'/export').status_code==400
+
+
+def test_parallel_and_video(pair):
+    a,b=pair
+    url=upload(a)
+    with ThreadPoolExecutor(4) as pool:
+        responses=list(pool.map(lambda c:c.put(url+'/mark/0',json=empty()).status_code,[a,b,a,b]))
+    assert sorted(responses)==[200,200,409,409]
+    r=b.get('/media/'+url.split('/')[-1],headers={'Range':'bytes=0-63'})
+    assert r.status_code==206 and len(r.content)==64
+
+
+def test_representative_tag_and_binary_shortcuts(pair):
+    a,b=pair
+    url=upload(a)
+    example=dict(at=1215,kind='example',link='revision')
+    examples=[example,dict(example,link='layout')]
+    item=empty(state='coded',labels=['revision','layout'],findings=examples)
+    for kind in ('pattern','behaviour'):
+        bad=dict(example,kind=kind,link='revision' if kind=='pattern' else '')
+        assert a.put(url+'/mark/0',json=dict(item,findings=[bad])).status_code==400
+    assert a.put(url+'/mark/0',json=item).status_code==200
+    assert a.put(url+'/mark/1',json=empty(state='target')).status_code==200
+    assert b.get('/api/findings').json()==[]
+    findings=readcsv(a.get(url+'/export'),'findings.csv')
+    assert [(f['type'],f['behaviour'],f['at_ms'],f['evidence']) for f in findings]==[
+        ('example','revision','1215',''),('example','layout','1215','')]
+    windows=readcsv(a.get(url+'/export'),'windows.csv')
+    assert windows[0]['layout']==windows[0]['revision']=='1'
+    assert windows[1]['state']=='target' and windows[1]['revision']==''
